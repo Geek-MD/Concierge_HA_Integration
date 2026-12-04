@@ -88,6 +88,7 @@ from .extraction_diagnostics import (
     common_expenses_needs_fallback,
     merge_missing_extracted_attributes,
     merge_missing_common_expenses_values,
+    missing_required_ocr_fields,
     reconcile_common_expenses_amounts,
     set_common_expenses_diagnostics,
     should_attempt_addon,
@@ -2198,7 +2199,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                                 else "addon_raw"
                                             )
                                     if common_expenses_needs_fallback(pdf_attrs):
-                                        _LOGGER.warning(
+                                        _LOGGER.info(
                                             "Concierge Services [%s]: addon OCR "
                                             "left sensor attributes incomplete for "
                                             "'%s'; using internal extractor as fallback",
@@ -2231,6 +2232,20 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                         json_dir=self._json_dir,
                                     )
                                 latest_attributes.update(pdf_attrs)
+                                if use_addon:
+                                    missing_fields = missing_required_ocr_fields(
+                                        latest_attributes,
+                                        hot_water_only=service_type == SERVICE_TYPE_HOT_WATER,
+                                    )
+                                    if missing_fields:
+                                        _LOGGER.warning(
+                                            "Concierge Services [%s]: extraction for '%s' "
+                                            "is incomplete after internal fallback; "
+                                            "missing required fields: %s",
+                                            service_name,
+                                            pdf_path,
+                                            ", ".join(missing_fields),
+                                        )
                                 if service_type == SERVICE_TYPE_COMMON_EXPENSES:
                                     set_common_expenses_diagnostics(
                                         latest_attributes,

@@ -32,10 +32,14 @@ COMMON_EXPENSES_CORE_FIELDS: tuple[str, ...] = (
     "gc_total",
 )
 
-COMMON_EXPENSES_HOT_WATER_FIELDS: tuple[str, ...] = (
+HOT_WATER_CORE_FIELDS: tuple[str, ...] = (
     "hot_water_consumption",
     "hot_water_cost_per_m3",
     "hot_water_amount",
+)
+
+COMMON_EXPENSES_HOT_WATER_FIELDS: tuple[str, ...] = (
+    *HOT_WATER_CORE_FIELDS,
     "hot_water_reading_prev",
     "hot_water_reading_curr",
 )
@@ -146,6 +150,14 @@ def reconcile_common_expenses_amounts(
 def common_expenses_needs_fallback(attrs: dict[str, Any]) -> bool:
     """Return whether another extractor should be used to fill sensor values."""
     return any(attrs.get(key) is None for key in COMMON_EXPENSES_SENSOR_FIELDS)
+
+
+def missing_required_ocr_fields(
+    attrs: dict[str, Any], *, hot_water_only: bool
+) -> list[str]:
+    """Return missing core fields after extraction for the selected service."""
+    required = HOT_WATER_CORE_FIELDS if hot_water_only else COMMON_EXPENSES_CORE_FIELDS
+    return [key for key in required if attrs.get(key) is None]
 
 
 def merge_missing_common_expenses_values(
