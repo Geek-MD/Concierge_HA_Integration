@@ -383,6 +383,14 @@ automatically detects and uses.  Installation steps:
 > every HA start, so that a freshly installed addon has time to initialise
 > before being considered absent.
 
+**OCR fallback logs (v2.0.2).** When add-on OCR leaves sensor data incomplete,
+the integration logs the switch to its internal extractor at info level. It
+issues a warning listing missing fields only if required values are still
+unavailable after extraction. For Gastos Comunes, those values are the bill
+amount, subtotal, fixed charge, and total. A standalone Agua Caliente service
+checks consumption, cost per m³, and amount. This change works with the existing
+add-on.
+
 ### Hot Water extraction
 
 Five sensors under each **Gastos Comunes** device report Agua Caliente (hot water)

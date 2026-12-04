@@ -22,6 +22,8 @@ from extraction_diagnostics import (  # noqa: E402
     common_expenses_needs_fallback,
     common_expenses_extraction_status,
     merge_missing_common_expenses_values,
+    merge_missing_extracted_attributes,
+    missing_required_ocr_fields,
     reconcile_common_expenses_amounts,
     set_common_expenses_diagnostics,
     should_attempt_addon,
@@ -138,6 +140,30 @@ class ExtractionDiagnosticsTests(unittest.TestCase):
             }
         )
         self.assertFalse(common_expenses_needs_fallback(attrs))
+
+    def test_common_expenses_warning_fields_are_checked_after_fallback(self) -> None:
+        attrs = {"gastos_comunes_amount": 100, "subtotal": 110}
+        self.assertEqual(
+            missing_required_ocr_fields(attrs, hot_water_only=False),
+            ["fixed_charge", "gc_total"],
+        )
+
+        merge_missing_extracted_attributes(attrs, {"cargo_fijo": 0})
+        reconcile_common_expenses_amounts(attrs)
+
+        self.assertEqual(missing_required_ocr_fields(attrs, hot_water_only=False), [])
+        self.assertTrue(common_expenses_needs_fallback(attrs))
+
+    def test_standalone_hot_water_warning_checks_its_own_required_fields(self) -> None:
+        attrs = {"hot_water_consumption": 0, "hot_water_amount": 0}
+        self.assertEqual(
+            missing_required_ocr_fields(attrs, hot_water_only=True),
+            ["hot_water_cost_per_m3"],
+        )
+
+        attrs["hot_water_cost_per_m3"] = 1000
+
+        self.assertEqual(missing_required_ocr_fields(attrs, hot_water_only=True), [])
 
     def test_partial_refresh_preserves_only_missing_sensor_values(self) -> None:
         current = {"fixed_charge": 20, "_confidence": {"fixed_charge": 80.0}}
