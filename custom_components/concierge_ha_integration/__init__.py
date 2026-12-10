@@ -357,8 +357,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     panel = ConciergePanel(hass, entry, coordinator)
     await panel.async_load_history()
     coordinator.collect_bill_history = set(entry.subentries) - panel.backfilled  # type: ignore[attr-defined]
-    if not await coordinator.async_restore_data():
-        await coordinator.async_config_entry_first_refresh()
+    restored = await coordinator.async_restore_data()
     hass.data[DOMAIN][entry.entry_id]["coordinator"] = coordinator
 
     # Forward the setup to sensor, binary_sensor, and button platforms
@@ -381,19 +380,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register the set_value manual-override service.
     _async_register_set_value_service(hass, entry)
 
-    # Run an initial inbox scan for new services right after setup.
-    hass.async_create_task(
-        _async_discover_services(hass, entry),
-        f"concierge_ha_integration discovery initial {entry.entry_id}",
+    async def _initial_mail_work() -> None:
+        """Refresh bills and discover services without blocking startup."""
+        if not restored or coordinator.collect_bill_history:
+            await coordinator.async_request_refresh()
+        await _async_discover_services(hass, entry)
+
+    # A history scan can download and parse many PDFs. Start it only after
+    # the entities and panel are registered, outside HA's bootstrap tasks.
+    entry.async_create_background_task(
+        hass,
+        _initial_mail_work(),
+        name=f"{DOMAIN} initial inbox scan {entry.entry_id}",
     )
 
     # Schedule periodic re-scans so newly-received bills are noticed.
     @callback
     def _schedule_discovery(_now: object) -> None:
         """Create a discovery task on each interval tick."""
-        hass.async_create_task(
+        entry.async_create_background_task(
+            hass,
             _async_discover_services(hass, entry),
-            f"concierge_ha_integration discovery periodic {entry.entry_id}",
+            name=f"{DOMAIN} periodic discovery {entry.entry_id}",
         )
 
     entry.async_on_unload(
