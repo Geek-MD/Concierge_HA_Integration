@@ -59,6 +59,8 @@ Para un servicio nuevo o al actualizar desde la v2.0.2, Concierge revisa el
 historial disponible en INBOX para cubrir hasta **24 meses**. Esta carga puede
 tardar más si hay muchos mensajes o PDFs que
 requieren OCR. Después, los ciclos habituales siguen leyendo la última boleta.
+Desde la v2.1.1 la lectura inicial se realiza en segundo plano, por lo que el
+panel puede mostrar el historial guardado mientras se completa la búsqueda.
 El historial queda guardado en el almacenamiento de Home Assistant, independiente
 de la retención de Recorder y de los PDFs.
 

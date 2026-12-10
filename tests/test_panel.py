@@ -151,3 +151,75 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual([bill["attributes"]["total_amount"] for bill in result["historical_bills"]], [90, 100])
         self.assertEqual(result["last_updated"].date(), date(2026, 10, 1))
         imap.search.assert_called_once_with(None, "SINCE", "01-Nov-2024")
+
+
+class PanelStartupTests(unittest.IsolatedAsyncioTestCase):
+    """A slow first inbox scan must never hold open config entry setup."""
+
+    async def _setup_entry(self, *, restored, backfilled):
+        tree = ast.parse((_ROOT / "__init__.py").read_text())
+        setup = next(node for node in tree.body if getattr(node, "name", None) == "async_setup_entry")
+        refresh_started = asyncio.Event()
+        release_refresh = asyncio.Event()
+
+        async def refresh():
+            refresh_started.set()
+            await release_refresh.wait()
+
+        coordinator = SimpleNamespace(
+            async_restore_data=AsyncMock(return_value=restored),
+            async_request_refresh=Mock(side_effect=refresh),
+        )
+        panel = SimpleNamespace(
+            backfilled=backfilled, async_load_history=AsyncMock(), async_setup=AsyncMock(),
+        )
+        namespace = {
+            "DOMAIN": "concierge", "_PENDING_DISCOVERIES_KEY": "discoveries",
+            "ConciergeServicesCoordinator": Mock(return_value=coordinator),
+            "ConciergePanel": Mock(return_value=panel), "PLATFORMS": [],
+            "_async_update_listener": Mock(), "_async_register_force_refresh_service": Mock(),
+            "_async_register_recalculate_service": Mock(), "_async_register_set_value_service": Mock(),
+            "_async_discover_services": AsyncMock(), "async_track_time_interval": Mock(),
+            "callback": lambda fn: fn, "_DISCOVERY_INTERVAL": None,
+            "_LOGGER": Mock(), "async_log_task": Mock(),
+        }
+        exec("from __future__ import annotations\n" + ast.unparse(setup), namespace)
+        hass = SimpleNamespace(
+            data={}, config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
+        )
+        tasks = []
+
+        def create_background_task(_hass, coroutine, *, name):
+            panel.async_setup.assert_awaited_once()
+            tasks.append(asyncio.create_task(coroutine, name=name))
+
+        entry = SimpleNamespace(
+            entry_id="entry", options={}, data={}, subentries={"gas": {}},
+            async_on_unload=Mock(), add_update_listener=Mock(),
+            async_create_background_task=create_background_task,
+        )
+        try:
+            self.assertTrue(await asyncio.wait_for(namespace["async_setup_entry"](hass, entry), 1))
+            if not restored or not backfilled:
+                await asyncio.wait_for(refresh_started.wait(), 1)
+                self.assertFalse(tasks[0].done())
+                namespace["_async_discover_services"].assert_not_awaited()
+            else:
+                self.assertFalse(refresh_started.is_set())
+                coordinator.async_request_refresh.assert_not_called()
+            release_refresh.set()
+            await asyncio.wait_for(tasks[0], 1)
+            namespace["_async_discover_services"].assert_awaited_once_with(hass, entry)
+        finally:
+            release_refresh.set()
+            for task in tasks:
+                await task
+
+    async def test_no_cache_still_registers_panel_before_slow_refresh(self):
+        await self._setup_entry(restored=False, backfilled=set())
+
+    async def test_existing_cache_starts_backfill_if_history_is_missing(self):
+        await self._setup_entry(restored=True, backfilled=set())
+
+    async def test_complete_cache_skips_initial_bill_refresh(self):
+        await self._setup_entry(restored=True, backfilled={"gas"})

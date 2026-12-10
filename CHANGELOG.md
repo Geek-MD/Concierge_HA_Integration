@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-10
+
+### Fixed
+
+- The Concierge panel is registered before the first inbox refresh. Bill
+  history and service discovery run in the background so slow email or PDF
+  processing cannot cause a Home Assistant startup timeout that hides the panel.
+
 ## [2.1.0] - 2026-12-10
 
 ### Added

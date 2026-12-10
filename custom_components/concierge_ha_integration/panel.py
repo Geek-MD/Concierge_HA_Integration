@@ -161,7 +161,7 @@ class ConciergePanel:
                     webcomponent_name="concierge-panel",
                     sidebar_title="Concierge",
                     sidebar_icon="mdi:receipt-text",
-                    module_url=f"{MODULE_URL}?v=2.1.0",
+                    module_url=f"{MODULE_URL}?v=2.1.1",
                 )
 
     def _service_slugs(self) -> dict[str, str]:
