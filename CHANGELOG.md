@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-10
+
+### Added
+
+- The Concierge panel opens on the Charts tab. A second tab lists saved
+  bills, invoices, and receipts by service, with an icon to open each PDF in
+  a new browser tab through Home Assistant authentication.
+
+## [2.0.3] - 2026-12-10
+
+### Added
+
+- The Concierge panel shows the total and monthly average per service for the
+  selected 3-, 6-, 12-, or 24-month period. Only months with data count toward
+  the average.
+
+### Changed
+
+- Built-in service names follow the Home Assistant interface language, and
+  custom names are preserved. Service entity groups start collapsed.
+- The bill history covers 24 calendar months. Existing installations backfill
+  the expanded range from available INBOX messages.
+
 ## [2.0.2] - 2026-12-04
 
 ### Fixed

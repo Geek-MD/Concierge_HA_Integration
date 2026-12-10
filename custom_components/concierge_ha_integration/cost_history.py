@@ -5,11 +5,16 @@ from datetime import date
 import math
 from typing import Any
 
+HISTORY_MONTHS = 24
 
-def months_ending(today: date) -> list[str]:
-    """Return twelve calendar months, including the current month."""
+
+def months_ending(today: date, count: int = HISTORY_MONTHS) -> list[str]:
+    """Return calendar months ending with the current month."""
     end = today.year * 12 + today.month - 1
-    return [f"{index // 12:04d}-{index % 12 + 1:02d}" for index in range(end - 11, end + 1)]
+    return [
+        f"{index // 12:04d}-{index % 12 + 1:02d}"
+        for index in range(end - count + 1, end + 1)
+    ]
 
 
 def record_bill(
