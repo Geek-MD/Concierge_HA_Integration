@@ -23,6 +23,10 @@ def panel_namespace():
         "DOMAIN": "concierge_ha_integration", "PANEL_PATH": "concierge",
         "VISIBILITY_ENTITY": "input_boolean.concierge_show_panel",
         "MODULE_URL": "/concierge_panel/concierge-panel.js",
+        "HISTORY_MONTHS": history_module.HISTORY_MONTHS,
+        "HomeAssistantView": type("HomeAssistantView", (), {}),
+        "DOCUMENTS_URL": "/api/concierge_ha_integration/documents",
+        "Path": Path, "PDF_SUBDIR": "concierge_ha_integration/pdfs",
         "CONF_SERVICE_NAME": "service_name", "CONF_SERVICE_TYPE": "service_type",
         "DATA_INSTANCES": "entity_components",
         "dt_util": SimpleNamespace(now=lambda: SimpleNamespace(date=lambda: date(2026, 10, 26))),
@@ -40,6 +44,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ns = panel_namespace()
         self.hass = Mock()
+        self.hass.config.path.return_value = "/config/concierge_ha_integration/pdfs"
         self.hass.states.is_state.return_value = True
         self.entry = SimpleNamespace(entry_id="entry", subentries={})
         self.panel = self.ns["ConciergePanel"](self.hass, self.entry, Mock())
@@ -57,7 +62,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel.store.async_save = AsyncMock()
         self.panel.history = {"water": {"2026-10-01": {"amount": 100, "month": "2026-10"}}}
         await self.panel.async_unload()
-        self.panel.store.async_save.assert_awaited_once_with(self.panel.history)
+        self.panel.store.async_save.assert_awaited_once_with({
+            "window_months": 24, "bills": self.panel.history, "backfilled": [],
+        })
         await self.panel.async_visibility()
         self.ns["panel_custom"].async_register_panel.assert_not_awaited()
 
@@ -72,6 +79,24 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.panel.history["gc"]["2026-09-01"]["amount"], 90)
         self.panel._updated()
         self.assertEqual(len(self.panel.history["gc"]), 2)
+        self.assertEqual(self.panel.backfilled, {"gc"})
+
+    async def test_legacy_history_preserved_and_eligible_for_expanded_backfill(self):
+        legacy = {"water": {"2026-10-01": {"amount": 100, "month": "2026-10"}}}
+        self.panel.store.async_load = AsyncMock(return_value=legacy)
+        await self.panel.async_load_history()
+        self.assertEqual(self.panel.history, legacy)
+        self.assertEqual(self.panel.backfilled, set())
+
+    async def test_completed_empty_backfill_is_persisted(self):
+        self.entry.subentries = {"water": SimpleNamespace(data={"service_type": "water"})}
+        self.panel.coordinator.data = {"services": {"water": {"historical_bills": []}}}
+        self.panel._updated()
+        stored = self.panel._stored_history()
+        self.panel.store.async_load = AsyncMock(return_value=stored)
+        await self.panel.async_load_history()
+        self.assertEqual(self.panel.history, {})
+        self.assertEqual(self.panel.backfilled, {"water"})
 
 
 class BackfillTests(unittest.TestCase):
@@ -125,4 +150,4 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(result["attributes"]["total_amount"], 100)
         self.assertEqual([bill["attributes"]["total_amount"] for bill in result["historical_bills"]], [90, 100])
         self.assertEqual(result["last_updated"].date(), date(2026, 10, 1))
-        imap.search.assert_called_once_with(None, "SINCE", "01-Nov-2025")
+        imap.search.assert_called_once_with(None, "SINCE", "01-Nov-2024")

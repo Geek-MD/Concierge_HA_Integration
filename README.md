@@ -28,24 +28,36 @@ Version **2.0.1** adds Home Assistant 2026.11 Marketplace metadata and a reprodu
 
 ---
 
-## Panel Concierge (v2.0.1)
+## Panel Concierge (v2.1.0)
 
 La integración agrega **Concierge** a la barra lateral de Home Assistant, sin
 instalar tarjetas adicionales ni editar YAML:
 
-- Un gráfico por servicio con los últimos **12 meses calendario**, incluido el
-  mes actual, los montos mensuales en pesos chilenos y el total del período.
-- Una sección por servicio con todas sus entidades. Pulsa una entidad para abrir
-  su diálogo de Home Assistant; las entidades deshabilitadas se listan aparte.
+- **Gráficos** es la pestaña inicial y muestra los costos y entidades.
+- **Boletas/Facturas/Comprobantes** agrupa por servicio los PDFs que Concierge
+  conserva en Home Assistant. El ícono PDF abre el documento en otra pestaña
+  del navegador. Solo aparecen los archivos que siguen disponibles según la
+  retención de PDFs, que es independiente del período de los gráficos.
+- Los botones **3 meses, 6 meses, 12 meses y 24 meses** cambian el período de todos
+  los gráficos, incluido el mes actual. El período inicial es de 12 meses y la
+  elección se guarda en el navegador.
+- Cada gráfico muestra el total del período y el promedio mensual en pesos
+  chilenos. El promedio incluye los meses registrados con monto cero y omite los
+  meses sin datos.
+- Los nombres genéricos de los servicios siguen el idioma de Home Assistant
+  (español, inglés, alemán, francés y portugués, con inglés como alternativa).
+  Los nombres personalizados se conservan.
+- Cada servicio agrupa sus entidades en un acordeón que empieza colapsado.
+  Pulsa una entidad para abrir su diálogo de Home Assistant.
 - El helper **`input_boolean.concierge_show_panel`** controla la visibilidad:
   `on` muestra el panel y `off` lo oculta inmediatamente. Inicialmente está
   activado y restaura su estado tras reiniciar. Puedes manejarlo desde
   **Herramientas para desarrolladores → Acciones**, otro dashboard o una
   automatización, incluso cuando el panel está oculto.
 
-Al configurar un servicio sin historial guardado, Concierge revisa los mensajes
-recibidos en INBOX desde el inicio de la ventana de 12 meses y analiza sus
-boletas. Esta primera carga puede tardar más si hay muchos mensajes o PDFs que
+Para un servicio nuevo o al actualizar desde la v2.0.2, Concierge revisa el
+historial disponible en INBOX para cubrir hasta **24 meses**. Esta carga puede
+tardar más si hay muchos mensajes o PDFs que
 requieren OCR. Después, los ciclos habituales siguen leyendo la última boleta.
 El historial queda guardado en el almacenamiento de Home Assistant, independiente
 de la retención de Recorder y de los PDFs.
