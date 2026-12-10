@@ -1,6 +1,7 @@
 """Sensor platform for Concierge Services."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import email
 import hashlib
 import imaplib
@@ -62,8 +63,7 @@ from .const import (
     CONF_SERVICE_TYPE,
     DOMAIN,
     JSON_SUBDIR,
-    PDF_MAX_FILES,
-    PDF_MAX_AGE_DAYS,
+    PDF_FILES_PER_SERVICE,
     PDF_SUBDIR,
     SERVICE_TYPE_COMMON_EXPENSES,
     SERVICE_TYPE_ELECTRICITY,
@@ -93,7 +93,8 @@ from .extraction_diagnostics import (
     set_common_expenses_diagnostics,
     should_attempt_addon,
 )
-from .pdf_downloader import delete_service_pdfs, download_pdf_from_email, purge_old_pdfs
+from .panel_documents import prune_service_documents
+from .pdf_downloader import download_pdf_from_email
 from .service_detector import (
     SERVICE_PATTERNS,
     classify_service_type,
@@ -877,6 +878,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_log_task(self.hass, f"Ciclo automático falló: {err}")
             raise UpdateFailed(f"Error communicating with IMAP server: {err}") from err
 
+        if result.get("connection_status") == "OK":
+            async_log_task(self.hass, "Conexión IMAP establecida correctamente")
         services = result.get("services", {})
         for sub_id, service in services.items():
             if "historical_bills" in service:
@@ -1622,17 +1625,14 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Sequence
         --------
         1. Resolve the normalised ``service_id`` slug for this subentry.
-        2. **Delete** every cached PDF whose filename starts with
-           ``{service_id}_`` so that the downloader fetches a fresh copy from
-           the matching email instead of reusing a potentially stale file.
-        3. Open a dedicated IMAP connection, find the latest matching email,
-           download the bill PDF, and extract all available attributes.
-        4. If the fetch returned a valid result (``last_updated`` is not
+        2. Open a dedicated IMAP connection, find the latest matching email,
+           download a fresh PDF, and preserve the archive of previous bills.
+        3. If the fetch returned a valid result (``last_updated`` is not
            ``None``), replace the subentry's coordinator data and notify all
            listening entities so their states update immediately.  If the
            fetch failed or found no matching email, the existing sensor values
            are preserved and a warning is logged.
-        5. **Recompute derived attributes** (e.g. ``gc_total``) from the
+        4. **Recompute derived attributes** (e.g. ``gc_total``) from the
            freshly extracted values so that formula-based sensors always
            reflect the latest data, including manual values set via
            ``set_value`` before recomputation.
@@ -1668,38 +1668,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # depend on the cached result from the previous polling cycle.
         await self._async_manage_addon_notification(force=True)
 
-        # ------------------------------------------------------------------
-        # Step 1 — Delete cached PDFs so the downloader fetches a fresh copy.
-        # ------------------------------------------------------------------
-        try:
-            deleted = await self.hass.async_add_executor_job(
-                delete_service_pdfs, self._pdf_dir, service_id
-            )
-            if deleted:
-                _LOGGER.info(
-                    "Concierge Services [%s]: deleted %d cached PDF(s) before "
-                    "force refresh: %s",
-                    service_name,
-                    len(deleted),
-                    ", ".join(deleted),
-                )
-            else:
-                _LOGGER.info(
-                    "Concierge Services [%s]: no cached PDFs to delete — "
-                    "will attempt fresh download",
-                    service_name,
-                )
-        except Exception as err:  # pylint: disable=broad-except
-            _LOGGER.warning(
-                "Concierge Services [%s]: error while deleting cached PDFs "
-                "(continuing with refresh): %s",
-                service_name,
-                err,
-            )
-
-        # ------------------------------------------------------------------
-        # Step 2 — Scan the mailbox and extract data from email + PDF.
-        # ------------------------------------------------------------------
+        # Scan the mailbox and fetch a fresh PDF without clearing the archive.
         _LOGGER.info(
             "Concierge Services [%s]: scanning mailbox for latest bill email",
             service_name,
@@ -1725,7 +1694,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._force_addon_attempt = False
 
         # ------------------------------------------------------------------
-        # Step 3 — Update coordinator data only when the scan found a result.
+        # Update coordinator data only when the scan found a result.
         # ------------------------------------------------------------------
         last_updated = result.get("last_updated")
         extracted_attrs = result.get("attributes", {})
@@ -1783,7 +1752,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._manage_gc_template_mismatch_notification(current)
 
         # ------------------------------------------------------------------
-        # Step 4 — Recompute formula-derived attributes (e.g. gc_total).
+        # Recompute formula-derived attributes (e.g. gc_total).
         #
         # Delegated to async_recompute_derived so the recomputation logic
         # lives in one place and the Recalculate button can call it
@@ -1818,6 +1787,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cfg[CONF_IMAP_SERVER], cfg[CONF_IMAP_PORT], timeout=30
             )
             imap.login(cfg[CONF_EMAIL], cfg[CONF_PASSWORD])
+            _LOGGER.info("Concierge Services: IMAP login succeeded during manual refresh")
 
             assert self.config_entry is not None
             subentry = self.config_entry.subentries.get(subentry_id)  # type: ignore[attr-defined]
@@ -1828,8 +1798,11 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return empty
 
-            return self._find_latest_email_for_service(imap, subentry.data, subentry_id)
+            return self._scan_service_bills(imap, subentry.data, subentry_id, force=True)
 
+        except (imaplib.IMAP4.abort, OSError) as err:
+            _LOGGER.warning("Concierge Services: IMAP connection interrupted during manual refresh: %s", err)
+            return empty
         except imaplib.IMAP4.error as err:
             _LOGGER.warning(
                 "Concierge Services: IMAP auth failed during force refresh for %s: %s",
@@ -1865,13 +1838,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cfg[CONF_IMAP_SERVER], cfg[CONF_IMAP_PORT], timeout=30
             )
             imap.login(cfg[CONF_EMAIL], cfg[CONF_PASSWORD])
+            _LOGGER.info("Concierge Services: IMAP login succeeded during automatic refresh")
             result["connection_status"] = "OK"
-
-            # Purge PDFs older than the configured retention period once per cycle
-            try:
-                purge_old_pdfs(self._pdf_dir, PDF_MAX_AGE_DAYS, PDF_MAX_FILES)
-            except Exception as err:
-                _LOGGER.debug("Error purging old PDFs: %s", err)
 
             # Fetch data for each subentry (service device)
             assert self.config_entry is not None
@@ -1879,13 +1847,16 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 previous = None
                 if self.data is not None:
                     previous = self.data.get("services", {}).get(subentry_id)
-                service_data = self._find_latest_email_for_service(
+                service_data = self._scan_service_bills(
                     imap, subentry.data, subentry_id,
                     previous=previous,
                     collect_history=subentry_id in self.collect_bill_history,
                 )
                 result["services"][subentry_id] = service_data
 
+        except (imaplib.IMAP4.abort, OSError) as err:
+            _LOGGER.warning("Concierge Services: IMAP connection interrupted: %s", err)
+            result["connection_status"] = "Problem"
         except imaplib.IMAP4.error as err:
             _LOGGER.warning(
                 "IMAP authentication failed for %s: %s",
@@ -1911,11 +1882,28 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return result
 
+    def _scan_service_bills(
+        self, imap: imaplib.IMAP4_SSL, service_data: Mapping[str, Any], subentry_id: str,
+        *, previous: dict[str, Any] | None = None, collect_history: bool = False,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Extract the bills before trimming this service's PDF archive."""
+        result = self._find_latest_email_for_service(
+            imap, service_data, subentry_id,
+            previous=previous, collect_history=collect_history,
+            allow_cached_pdf=not force,
+        )
+        slug = normalize_service_id(service_data.get(CONF_SERVICE_ID, ""))
+        prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
+        return result
+
     def _find_latest_email_for_service(
-        self, imap: imaplib.IMAP4_SSL, service_data: dict[str, Any],
+        self, imap: imaplib.IMAP4_SSL, service_data: Mapping[str, Any],
         subentry_id: str | None = None,
         previous: dict[str, Any] | None = None,
         collect_history: bool = False,
+        *,
+        allow_cached_pdf: bool = True,
     ) -> dict[str, Any]:
         """Find the latest email for a service and extract attributes."""
         result: dict[str, Any] = {
@@ -1965,7 +1953,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sample_from, sample_subject
             )
 
-            # Backfill oldest-first so PDF retention keeps recent bills.
+            # Backfill oldest-first so the newest message remains the live bill.
             scan_ids = email_ids if collect_history else reversed(email_ids)
             for email_id in scan_ids:
                 try:
@@ -2083,7 +2071,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 service_id,
                                 email_date,
                                 latest_attributes,
-                                max_files=PDF_MAX_FILES,
+                                allow_cached=allow_cached_pdf,
                             )
                             if pdf_path:
                                 latest_attributes["pdf_path"] = pdf_path

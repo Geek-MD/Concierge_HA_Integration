@@ -21,7 +21,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .billing import parse_bill_date
-from .const import CONF_SERVICE_ID, CONF_SERVICE_NAME, CONF_SERVICE_TYPE, DOMAIN, PDF_SUBDIR
+from .const import (
+    CONF_SERVICE_ID, CONF_SERVICE_NAME, CONF_SERVICE_TYPE, DOMAIN, PDF_FILES_PER_SERVICE,
+    PDF_SUBDIR,
+)
 from .cost_history import HISTORY_MONTHS, monthly_totals, record_bill
 from .panel_documents import DOCUMENTS_URL, PanelDocument, list_documents, read_document
 from .service_detector import normalize_service_id
@@ -81,7 +84,8 @@ class ConciergePanel:
         stored = await self.store.async_load() or {}
         if stored.get("window_months") == HISTORY_MONTHS:
             self.history = stored.get("bills", {})
-            self.backfilled = set(stored.get("backfilled", []))
+            if stored.get("pdfs_per_service") == PDF_FILES_PER_SERVICE:
+                self.backfilled = set(stored.get("backfilled", []))
         else:
             self.history = stored
 
@@ -89,6 +93,7 @@ class ConciergePanel:
         """Save coverage separately so an empty scan is still remembered."""
         return {
             "window_months": HISTORY_MONTHS,
+            "pdfs_per_service": PDF_FILES_PER_SERVICE,
             "bills": self.history,
             "backfilled": sorted(self.backfilled),
         }
@@ -161,7 +166,7 @@ class ConciergePanel:
                     webcomponent_name="concierge-panel",
                     sidebar_title="Concierge",
                     sidebar_icon="mdi:receipt-text",
-                    module_url=f"{MODULE_URL}?v=2.1.1",
+                    module_url=f"{MODULE_URL}?v=2.1.2",
                 )
 
     def _service_slugs(self) -> dict[str, str]:

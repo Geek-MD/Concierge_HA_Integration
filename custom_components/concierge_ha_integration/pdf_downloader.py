@@ -1476,6 +1476,8 @@ def download_pdf_from_email(
     email_date: datetime | None = None,
     attributes: dict[str, Any] | None = None,
     max_files: int | None = None,
+    *,
+    allow_cached: bool = True,
 ) -> str | None:
     """Heuristic PDF downloader — attachment first, then HTML/text links.
 
@@ -1579,7 +1581,7 @@ def download_pdf_from_email(
     has_download_source = bool(
         pdf_bytes or fidelizador_href_url or html_candidate_urls
     )
-    if os.path.exists(dest_path) and not has_download_source:
+    if allow_cached and os.path.exists(dest_path) and not has_download_source:
         if max_files is not None and max_files > 0:
             _enforce_pdf_count_retention(pdf_dir, max_files)
         _LOGGER.info("PDF already present, skipping download: %s", dest_path)

@@ -1,5 +1,6 @@
 """Verify grouping and safe, inline access to the panel's cached documents."""
 from pathlib import Path
+import os
 import tempfile
 import unittest
 
@@ -57,3 +58,22 @@ class PanelDocumentsTests(unittest.TestCase):
     def test_missing_cache_returns_no_documents(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(documents.list_documents(Path(tmp) / "missing", {"water"}), {})
+
+    def test_archive_keeps_twelve_per_service_by_billing_month(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            old = directory / "aguas_andinas_2024-12.pdf"
+            old.write_bytes(_PDF)
+            separate = directory / "hot_water_2024-01.pdf"
+            separate.write_bytes(_PDF)
+            for month in range(1, 13):
+                bill = directory / f"water_2025-{month:02}.pdf"
+                bill.write_bytes(_PDF)
+                os.utime(bill, (0, 0))
+
+            self.assertEqual(documents.prune_service_documents(directory, "water", 12), 1)
+            self.assertFalse(old.exists())
+            self.assertTrue(separate.exists())
+            groups = documents.list_documents(directory, {"water", "hot_water"})
+            self.assertEqual(len(groups["water"]), 12)
+            self.assertEqual(len(groups["hot_water"]), 1)

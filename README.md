@@ -28,16 +28,19 @@ Version **2.0.1** adds Home Assistant 2026.11 Marketplace metadata and a reprodu
 
 ---
 
-## Panel Concierge (v2.1.0)
+## Panel Concierge (v2.1.2)
 
 La integración agrega **Concierge** a la barra lateral de Home Assistant, sin
 instalar tarjetas adicionales ni editar YAML:
 
-- **Gráficos** es la pestaña inicial y muestra los costos y entidades.
+- **Gráficos** es la pestaña inicial y muestra los costos y entidades. Las
+  pestañas grises de carpeta están juntas, alineadas a la derecha debajo del
+  título y sobre el contenido.
 - **Boletas/Facturas/Comprobantes** agrupa por servicio los PDFs que Concierge
   conserva en Home Assistant. El ícono PDF abre el documento en otra pestaña
-  del navegador. Solo aparecen los archivos que siguen disponibles según la
-  retención de PDFs, que es independiente del período de los gráficos.
+  del navegador. Se conservan hasta **12 PDFs por servicio**, independientemente
+  del período de los gráficos. La actualización busca los documentos disponibles
+  en INBOX para completar el archivo.
 - Los botones **3 meses, 6 meses, 12 meses y 24 meses** cambian el período de todos
   los gráficos, incluido el mes actual. El período inicial es de 12 meses y la
   elección se guarda en el navegador.
@@ -61,6 +64,9 @@ tardar más si hay muchos mensajes o PDFs que
 requieren OCR. Después, los ciclos habituales siguen leyendo la última boleta.
 Desde la v2.1.1 la lectura inicial se realiza en segundo plano, por lo que el
 panel puede mostrar el historial guardado mientras se completa la búsqueda.
+Cada reinicio o recarga solicita una nueva lectura en segundo plano. Concierge
+registra las conexiones IMAP exitosas en los registros e informa la validación
+del correo durante la configuración.
 El historial queda guardado en el almacenamiento de Home Assistant, independiente
 de la retención de Recorder y de los PDFs.
 
@@ -225,8 +231,7 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   - If the email has a PDF attachment it is saved directly
   - Otherwise the HTML body is scanned for billing links (*"ver boleta"*, *"descargue su boleta"*, etc.) and the first valid PDF URL is downloaded
   - Files are saved as `{service_id}_{YYYY-MM}_{folio}.pdf` under `config/concierge_ha_integration/pdfs/`
-  - The cache keeps the **5 most recent PDFs** (all services combined), deleting older files automatically
-  - PDFs older than one year are purged automatically
+  - The archive keeps the **12 most recent PDFs per service**, ordered by billing month
   - The reconstructed bill download URL is also exposed as the `pdf_url` sensor attribute (electricity and gas sensors)
 - 🔧 **Device Architecture**: Each service appears as a separate device
 - 📊 **Status Sensor**: Monitor email connection status in real-time
@@ -610,8 +615,7 @@ with five entities:
 - ✅ Automatic discovery (v0.5.2): inbox is scanned periodically; new services surface in the integration card for one-click confirmation (requires HA 2025.4+)
 - ✅ Heuristic PDF download: attachment → billing link in HTML → plain-text URL
 - ✅ Deterministic PDF filename: `{service_id}_{YYYY-MM}_{folio}.pdf`
-- ✅ PDF cache retention: keeps only the 5 newest PDFs (all services combined)
-- ✅ Automatic purge of PDFs older than 1 year
+- ✅ PDF archive retention: keeps up to 12 PDFs per service
 - ✅ Billing attribute extraction from email body and PDF (folio, billing period, amounts, consumption, customer number, address, due date, etc.)
 - ✅ PDF content analysis: extracts structured billing data from downloaded PDFs (Enel, Metrogas)
 - ✅ `pdf_url` attribute on electricity and gas status binary sensors — exposes the bill download URL; correctly populated even when the PDF is already cached (v0.7.10)
@@ -712,7 +716,7 @@ configured service.  The strategy name appears in the `INFO` match log line:
 - The integration currently detects services automatically from your inbox
 - Services are identified using targeted pattern matching on billing emails
 - Works with both emails that carry a PDF attachment and emails that only contain a download link in the HTML body
-- Bill PDFs are downloaded automatically to `config/concierge_ha_integration/pdfs/`, keeping only the 5 newest files and purging files older than one year
+- Bill PDFs are downloaded automatically to `config/concierge_ha_integration/pdfs/`, keeping up to 12 per service. A manual refresh keeps the existing archive.
 - All credentials are stored securely in Home Assistant
 - It is recommended to use app passwords instead of your main password
 - Only one instance is allowed per Home Assistant installation — use the **CONFIGURE** button to change the monitored email account
