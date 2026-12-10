@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from pathlib import Path
 import re
 from stat import S_ISREG
@@ -11,6 +12,7 @@ from urllib.parse import quote
 from .service_detector import normalize_service_id
 
 DOCUMENTS_URL = "/api/concierge_ha_integration/documents"
+_LOGGER = logging.getLogger(__name__)
 _FILENAME = re.compile(
     r"(?P<service>[a-z0-9_-]+)_(?P<month>[0-9]{4}-(?:0[1-9]|1[0-2]))"
     r"(?:_(?P<folio>[a-z0-9.-]+))?\.pdf",
@@ -57,6 +59,41 @@ def list_documents(directory: Path, slugs: set[str]) -> dict[str, list[PanelDocu
     for docs in groups.values():
         docs.sort(key=lambda doc: (doc["month"], doc["path"]), reverse=True)
     return groups
+
+
+def prune_service_documents(directory: Path, slug: str, limit: int) -> int:
+    """Keep only the newest billing PDFs for one service, independent of other services."""
+    if not slug or limit < 1:
+        return 0
+    candidates: list[tuple[str, int, str]] = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                matched = _document_match(entry.name, {slug})
+                if matched is None or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    modified = entry.stat(follow_symlinks=False).st_mtime_ns
+                except OSError:
+                    continue
+                candidates.append((matched[1]["month"], modified, entry.name))
+    except FileNotFoundError:
+        return 0
+    except OSError as err:
+        _LOGGER.warning("Could not list PDF archive for service %s: %s", slug, err)
+        return 0
+
+    removed = 0
+    for _, _, name in sorted(candidates, reverse=True)[limit:]:
+        try:
+            (directory / name).unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as err:
+            _LOGGER.warning("Could not remove archived PDF %s: %s", name, err)
+        else:
+            removed += 1
+    return removed
 
 
 def read_document(directory: Path, name: str, slugs: set[str]) -> bytes | None:

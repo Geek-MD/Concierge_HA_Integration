@@ -32,6 +32,7 @@ from .const import (
     DOMAIN,
 )
 from .service_detector import detect_services_from_imap, normalize_service_id
+from .task_logbook import async_log_task
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,18 +61,29 @@ async def validate_imap_connection(hass: Any, data: dict[str, Any]) -> None:
     """Validate the IMAP connection (runs in executor to avoid blocking)."""
 
     def _test_connection() -> None:
+        imap = None
         try:
-            imap = imaplib.IMAP4_SSL(data[CONF_IMAP_SERVER], data[CONF_IMAP_PORT])
+            imap = imaplib.IMAP4_SSL(data[CONF_IMAP_SERVER], data[CONF_IMAP_PORT], timeout=30)
             imap.login(data[CONF_EMAIL], data[CONF_PASSWORD])
-            imap.logout()
+        except (imaplib.IMAP4.abort, OSError) as err:
+            _LOGGER.warning("IMAP connection failed during configuration: %s", err)
+            raise CannotConnect from err
         except imaplib.IMAP4.error as err:
             _LOGGER.error("IMAP authentication failed: %s", err)
             raise InvalidAuth from err
         except Exception as err:
             _LOGGER.error("IMAP connection failed: %s", err)
             raise CannotConnect from err
+        finally:
+            if imap is not None:
+                try:
+                    imap.logout()
+                except (imaplib.IMAP4.error, OSError):
+                    pass
 
     await hass.async_add_executor_job(_test_connection)
+    _LOGGER.info("IMAP login succeeded during configuration")
+    async_log_task(hass, "Conexión IMAP verificada al configurar Concierge")
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call-arg]

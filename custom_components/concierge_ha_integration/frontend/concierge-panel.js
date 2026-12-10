@@ -128,7 +128,14 @@ class ConciergePanel extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>
       :host { display:block; height:100%; overflow:auto; color:var(--primary-text-color); background:var(--primary-background-color); font-family:var(--paper-font-body1_-_font-family, sans-serif); }
       header { display:flex; align-items:center; padding:8px 16px; background:var(--app-header-background-color); color:var(--app-header-text-color); }
-      h1 { font-size:20px; } main { max-width:1300px; margin:auto; padding:24px; }
+      h1 { font-size:20px; }
+      .folder-layout {
+        --folder-paper: var(--ha-card-background,var(--card-background-color,var(--primary-background-color)));
+        --folder-edge: color-mix(in srgb,var(--primary-text-color) 23%,var(--folder-paper));
+        --folder-tab: color-mix(in srgb,var(--primary-text-color) 11%,var(--folder-paper));
+        max-width:1300px; margin:0 auto;
+      }
+      main { min-width:0; padding:16px 24px 24px; }
       h2 { margin-top:28px; } .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:20px; }
       article { padding:20px; border-radius:var(--ha-card-border-radius,12px); border:1px solid var(--divider-color); background:var(--ha-card-background,var(--card-background-color)); }
       h3 { margin:0 0 12px; } .metrics { display:flex; flex-wrap:wrap; gap:8px 24px; margin:8px 0; }
@@ -141,9 +148,18 @@ class ConciergePanel extends HTMLElement {
       .periods { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
       .periods button { border:1px solid var(--divider-color); border-radius:16px; padding:6px 12px; background:var(--ha-card-background,var(--card-background-color)); color:inherit; cursor:pointer; font:inherit; }
       .periods button[aria-pressed="true"] { border-color:var(--primary-color); color:var(--primary-color); font-weight:600; }
-      .tabs { display:flex; gap:4px clamp(0px,2vw,16px); padding:0 16px; border-bottom:1px solid var(--divider-color); background:var(--ha-card-background,var(--card-background-color)); }
-      .tabs button { min-width:0; overflow-wrap:anywhere; border:0; border-bottom:2px solid transparent; background:transparent; font:inherit; padding:10px 8px; color:var(--secondary-text-color); cursor:pointer; text-align:left; }
-      .tabs button[aria-selected="true"] { border-color:var(--primary-color); color:var(--primary-text-color); font-weight:600; }
+      .tab-row { padding:8px 24px 0; }
+      .tabs { display:flex; justify-content:flex-end; align-items:flex-end; gap:4px; border-bottom:1px solid var(--folder-edge); }
+      .tabs button {
+        min-height:44px; min-width:0; overflow-wrap:anywhere; margin-bottom:-1px;
+        border:1px solid var(--folder-edge); border-radius:11px 18px 0 0;
+        background:var(--folder-tab); font:inherit; padding:8px 14px;
+        color:var(--primary-text-color); cursor:pointer; text-align:center;
+      }
+      .tabs button[aria-selected="true"] {
+        border-bottom-color:var(--primary-background-color);
+        background:var(--primary-background-color); font-weight:700;
+      }
       .documents { list-style:none; padding:0; margin:0; }
       .document { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 0; }
       .document + .document { border-top:1px solid var(--divider-color); }
@@ -154,8 +170,11 @@ class ConciergePanel extends HTMLElement {
       .entities > summary { font-weight:600; }
       .entity { display:flex; width:100%; justify-content:space-between; gap:16px; padding:12px 0; border:0; border-bottom:1px solid var(--divider-color); background:transparent; color:inherit; text-align:left; cursor:pointer; font:inherit; }
       .entity span:last-child { text-align:right; }
-      @media(max-width:500px) { main { padding:12px; } article { padding:14px; } }
-    </style><header><ha-menu-button></ha-menu-button><h1>Concierge</h1></header><div class="tab-row"></div><main></main>`;
+      @media(max-width:500px) {
+        .tab-row { padding-inline:12px; } .tabs button { padding-inline:9px; }
+        main { padding:12px; } article { padding:14px; }
+      }
+    </style><header><ha-menu-button></ha-menu-button><h1>Concierge</h1></header><div class="folder-layout"><div class="tab-row"></div><main></main></div>`;
     this._main = this.shadowRoot.querySelector("main");
     this.shadowRoot.querySelector("ha-menu-button").hass = this._hass;
   }
@@ -167,6 +186,7 @@ class ConciergePanel extends HTMLElement {
     const tabs = document.createElement("div");
     tabs.className = "tabs";
     tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-orientation", "horizontal");
     tabs.setAttribute("aria-label", ui.tabs);
     this.shadowRoot.querySelector(".tab-row").append(tabs);
     const tabNames = ["charts", "documents"];

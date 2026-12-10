@@ -49,6 +49,20 @@ class PdfDownloaderCacheTests(unittest.TestCase):
             self.assertEqual(result, str(cached))
             self.assertEqual(cached.read_bytes(), b"%PDF-new-gas-bill")
 
+    def test_force_download_does_not_use_or_delete_an_existing_document(self) -> None:
+        message = EmailMessage()
+        message.set_content("Su nueva boleta de gas")
+        with tempfile.TemporaryDirectory() as pdf_dir:
+            cached = Path(pdf_dir) / "gas_2026-09.pdf"
+            cached.write_bytes(b"%PDF-cached-gas-bill")
+            issued = datetime(2026, 9, 22, tzinfo=timezone.utc)
+
+            self.assertIsNone(
+                download_pdf_from_email(message, pdf_dir, "gas", issued, allow_cached=False)
+            )
+            self.assertEqual(cached.read_bytes(), b"%PDF-cached-gas-bill")
+            self.assertEqual(download_pdf_from_email(message, pdf_dir, "gas", issued), str(cached))
+
 
 if __name__ == "__main__":
     unittest.main()

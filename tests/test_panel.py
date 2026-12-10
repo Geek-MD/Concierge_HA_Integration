@@ -24,6 +24,7 @@ def panel_namespace():
         "VISIBILITY_ENTITY": "input_boolean.concierge_show_panel",
         "MODULE_URL": "/concierge_panel/concierge-panel.js",
         "HISTORY_MONTHS": history_module.HISTORY_MONTHS,
+        "PDF_FILES_PER_SERVICE": 12,
         "HomeAssistantView": type("HomeAssistantView", (), {}),
         "DOCUMENTS_URL": "/api/concierge_ha_integration/documents",
         "Path": Path, "PDF_SUBDIR": "concierge_ha_integration/pdfs",
@@ -63,7 +64,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel.history = {"water": {"2026-10-01": {"amount": 100, "month": "2026-10"}}}
         await self.panel.async_unload()
         self.panel.store.async_save.assert_awaited_once_with({
-            "window_months": 24, "bills": self.panel.history, "backfilled": [],
+            "window_months": 24, "pdfs_per_service": 12,
+            "bills": self.panel.history, "backfilled": [],
         })
         await self.panel.async_visibility()
         self.ns["panel_custom"].async_register_panel.assert_not_awaited()
@@ -97,6 +99,15 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await self.panel.async_load_history()
         self.assertEqual(self.panel.history, {})
         self.assertEqual(self.panel.backfilled, {"water"})
+
+    async def test_upgrade_rescans_archive_without_discarding_saved_totals(self):
+        bills = {"gas": {"2026-10-01": {"amount": 100, "month": "2026-10"}}}
+        self.panel.store.async_load = AsyncMock(return_value={
+            "window_months": 24, "bills": bills, "backfilled": ["gas"],
+        })
+        await self.panel.async_load_history()
+        self.assertEqual(self.panel.history, bills)
+        self.assertEqual(self.panel.backfilled, set())
 
 
 class BackfillTests(unittest.TestCase):
@@ -200,13 +211,10 @@ class PanelStartupTests(unittest.IsolatedAsyncioTestCase):
         )
         try:
             self.assertTrue(await asyncio.wait_for(namespace["async_setup_entry"](hass, entry), 1))
-            if not restored or not backfilled:
-                await asyncio.wait_for(refresh_started.wait(), 1)
-                self.assertFalse(tasks[0].done())
-                namespace["_async_discover_services"].assert_not_awaited()
-            else:
-                self.assertFalse(refresh_started.is_set())
-                coordinator.async_request_refresh.assert_not_called()
+            await asyncio.wait_for(refresh_started.wait(), 1)
+            self.assertEqual(coordinator.collect_bill_history, {"gas"} - backfilled)
+            self.assertFalse(tasks[0].done())
+            namespace["_async_discover_services"].assert_not_awaited()
             release_refresh.set()
             await asyncio.wait_for(tasks[0], 1)
             namespace["_async_discover_services"].assert_awaited_once_with(hass, entry)
@@ -221,5 +229,5 @@ class PanelStartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_cache_starts_backfill_if_history_is_missing(self):
         await self._setup_entry(restored=True, backfilled=set())
 
-    async def test_complete_cache_skips_initial_bill_refresh(self):
+    async def test_complete_cache_still_reconnects_in_background(self):
         await self._setup_entry(restored=True, backfilled={"gas"})

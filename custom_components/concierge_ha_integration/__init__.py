@@ -357,7 +357,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     panel = ConciergePanel(hass, entry, coordinator)
     await panel.async_load_history()
     coordinator.collect_bill_history = set(entry.subentries) - panel.backfilled  # type: ignore[attr-defined]
-    restored = await coordinator.async_restore_data()
+    await coordinator.async_restore_data()
     hass.data[DOMAIN][entry.entry_id]["coordinator"] = coordinator
 
     # Forward the setup to sensor, binary_sensor, and button platforms
@@ -382,8 +382,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _initial_mail_work() -> None:
         """Refresh bills and discover services without blocking startup."""
-        if not restored or coordinator.collect_bill_history:
-            await coordinator.async_request_refresh()
+        await coordinator.async_request_refresh()
         await _async_discover_services(hass, entry)
 
     # A history scan can download and parse many PDFs. Start it only after

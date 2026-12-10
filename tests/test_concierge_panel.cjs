@@ -112,9 +112,10 @@ test("charts open first and the documents tab opens an authenticated PDF", async
   const charts = () => root.find(node => node.className === "chart");
   const tabs = () => root.querySelector(".tab-row").querySelectorAll("button");
   assert.deepEqual(tabs().map(tab => tab.textContent), ["Gráficos", "Boletas/Facturas/Comprobantes"]);
+  assert.equal(root.querySelector(".tabs").attributes["aria-orientation"], "horizontal");
   assert.equal(tabs()[0].attributes["aria-selected"], "true");
   assert.equal(charts().length, 2);
-  tabs()[1].listeners.click();
+  tabs()[0].listeners.keydown({ key: "ArrowRight", preventDefault() {} });
   assert.equal(tabs()[1].attributes["aria-selected"], "true");
   assert.equal(charts().length, 0);
   assert.deepEqual(root.querySelectorAll("h3").map(node => node.textContent), ["Agua"]);
