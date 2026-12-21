@@ -142,3 +142,23 @@ test("generic names follow HA's locale and service accordions start closed", () 
   assert.deepEqual(titles(), ["Eau", "Gas Cocina"]);
   assert.deepEqual(sections().map(node => node.open), [true, false]);
 });
+
+test("embedded hot water has its own chart and entity group", () => {
+  const { panel } = fixture();
+  const months = amount => [{ month: "2026-12", amount }];
+  panel._data = { services: [
+    { id: "gc", name: "Common Expenses", service_type: "common_expenses", months: months(120000),
+      excludes_hot_water: true, entities: [{ entity_id: "sensor.gc_total" }], documents: [] },
+    { id: "gc:hot_water", parent_id: "gc", name: "Hot Water", service_type: "hot_water", months: months(30000),
+      entities: [{ entity_id: "sensor.renamed_hot_water" }], documents: [] },
+  ] };
+  panel._render();
+  const root = panel.shadowRoot;
+  assert.deepEqual(root.querySelectorAll("h3").map(node => node.textContent), ["Gastos comunes", "Agua caliente"]);
+  const groups = root.find(node => node.className === "entities");
+  assert.deepEqual(groups.map(group => group.querySelector("summary").textContent), ["Gastos comunes", "Agua caliente"]);
+  assert.deepEqual(groups.map(group => group.querySelectorAll("[data-entity-id]").map(node => node.dataset.entityId)),
+    [["sensor.gc_total"], ["sensor.renamed_hot_water"]]);
+  assert.equal(root.find(node => node.className === "chart").length, 2);
+  assert.equal(root.querySelectorAll("small").some(node => node.textContent.includes("se descuenta")), true);
+});

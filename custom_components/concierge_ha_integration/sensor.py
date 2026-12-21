@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 import email
 import hashlib
 import imaplib
@@ -9,6 +10,8 @@ import json
 import logging
 from pathlib import Path
 import re
+import shutil
+from tempfile import TemporaryDirectory
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,6 +54,7 @@ from .const import (
     ADDON_STATUS_UNKNOWN,
     ADDON_STATUS_UNSUPPORTED,
     CONF_ADDON_API_TOKEN,
+    CONF_CUSTOMER_NUMBER,
     CONF_EMAIL,
     CONF_IMAP_PORT,
     CONF_IMAP_SERVER,
@@ -80,7 +84,10 @@ from .attribute_extractor import (
     extract_attributes_from_pdf,
     _strip_html,
 )
-from .billing import parse_bill_date, resolve_bill_date
+from .billing import (
+    customer_document_slug, matches_customer_number,
+    parse_bill_date, resolve_bill_date,
+)
 from .extraction_diagnostics import (
     COMMON_EXPENSES_SENSOR_FIELDS,
     EXTRACTION_FAILED,
@@ -530,6 +537,10 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return False
             attrs = service.get("attributes")
             if not isinstance(attrs, dict):
+                return False
+            if not matches_customer_number(
+                subentry.data.get(CONF_CUSTOMER_NUMBER), attrs.get("customer_number")
+            ):
                 return False
             service_type = subentry.data.get(CONF_SERVICE_TYPE, SERVICE_TYPE_UNKNOWN)
             required = {"consumption", "total_amount"}
@@ -1893,7 +1904,10 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous=previous, collect_history=collect_history,
             allow_cached_pdf=not force,
         )
-        slug = normalize_service_id(service_data.get(CONF_SERVICE_ID, ""))
+        slug = customer_document_slug(
+            normalize_service_id(service_data.get(CONF_SERVICE_ID, "")),
+            service_data.get(CONF_CUSTOMER_NUMBER),
+        )
         prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
         return result
 
@@ -1942,6 +1956,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             matched_email = False
             pdf_path: str | None = None
 
+            expected_customer = service_data.get(CONF_CUSTOMER_NUMBER)
+            accepted_fingerprint = None
             sample_from = service_data.get(CONF_SAMPLE_FROM, "")
             sample_subject = service_data.get(CONF_SAMPLE_SUBJECT, "")
             service_name = service_data.get(CONF_SERVICE_NAME, "")
@@ -1986,12 +2002,14 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
                     if match_strategy:
-                        matched_email = True
                         fingerprint = msg.get("Message-ID") or email_id.decode(
                             errors="replace"
                         )
                         if (
-                            not collect_history
+                            matches_customer_number(
+                                expected_customer, (previous or {}).get("attributes", {}).get("customer_number")
+                            )
+                            and not collect_history
                             and previous is not None
                             and previous.get("email_fingerprint") == fingerprint
                             and subentry_id is not None
@@ -2063,226 +2081,248 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 service_name,
                             )
 
-                        # Attempt to download (or locate) the bill PDF
-                        try:
-                            pdf_path = download_pdf_from_email(
-                                msg,
-                                self._pdf_dir,
-                                service_id,
-                                email_date,
-                                latest_attributes,
-                                allow_cached=allow_cached_pdf,
-                            )
-                            if pdf_path:
-                                latest_attributes["pdf_path"] = pdf_path
-                                extraction_source = "internal"
-                                _LOGGER.info(
-                                    "Concierge Services [%s]: PDF found at '%s' — "
-                                    "extracting additional attributes",
-                                    service_name,
-                                    pdf_path,
+                        pdf_path = None
+                        body_customer = latest_attributes.get("customer_number")
+                        if body_customer and not matches_customer_number(expected_customer, body_customer):
+                            continue
+                        # Filtered candidates must never reuse or overwrite accepted PDFs.
+                        download_context: AbstractContextManager[str]
+                        if expected_customer:
+                            download_context = TemporaryDirectory()
+                        else:
+                            download_context = nullcontext(self._pdf_dir)
+                        with download_context as download_dir:
+                            # Attempt to download (or locate) the bill PDF
+                            try:
+                                pdf_path = download_pdf_from_email(
+                                    msg,
+                                    download_dir,
+                                    customer_document_slug(service_id, expected_customer),
+                                    email_date,
+                                    latest_attributes,
+                                    allow_cached=allow_cached_pdf and not expected_customer,
                                 )
-                                # Extract additional attributes from the
-                                # PDF (e.g. consumption for Metrogas).
-                                # PDF values override email-derived values.
-                                #
-                                # For common_expenses and hot_water: when the
-                                # Concierge addon is available use its OCR API
-                                # instead of the internal pdfminer extractor.
-                                # ``None`` means the startup grace period has
-                                # postponed the health check; it does *not*
-                                # mean that the add-on is unavailable.  Try
-                                # the configured/default endpoint in that
-                                # state so the first coordinator refresh can
-                                # already populate PDF-only sensors.  A failed
-                                # request is harmless because the extraction
-                                # path below immediately falls back to the
-                                # internal extractor.  Only skip the add-on
-                                # after an actual availability check returned
-                                # ``False``.
-                                use_addon = (
-                                    should_attempt_addon(
-                                        self._addon_available,
-                                        forced_refresh=self._force_addon_attempt,
-                                    )
-                                    and service_type in (
-                                        SERVICE_TYPE_COMMON_EXPENSES,
-                                        SERVICE_TYPE_HOT_WATER,
-                                    )
-                                )
-                                if use_addon:
-                                    available_scheduled_outputs = (
-                                        self._addon_scheduled_outputs
-                                    )
-                                    template_id: str | None = (
-                                        ADDON_COMMON_EXPENSES_TEMPLATE_ID
-                                    )
-                                    if (
-                                        available_scheduled_outputs is not None
-                                        and ADDON_COMMON_EXPENSES_TEMPLATE_ID
-                                        not in available_scheduled_outputs
-                                    ):
-                                        template_id = None
-                                        _LOGGER.debug(
-                                            "Concierge Services [%s]: addon /status "
-                                            "scheduled_outputs=%s does not include '%s'; "
-                                            "using raw OCR response",
-                                            service_name,
-                                            list(available_scheduled_outputs),
-                                            ADDON_COMMON_EXPENSES_TEMPLATE_ID,
-                                        )
+                                if pdf_path:
+                                    latest_attributes["pdf_path"] = pdf_path
+                                    extraction_source = "internal"
                                     _LOGGER.info(
-                                        "Concierge Services [%s]: using Concierge "
-                                        "addon OCR API for PDF '%s'",
+                                        "Concierge Services [%s]: PDF found at '%s' — "
+                                        "extracting additional attributes",
                                         service_name,
                                         pdf_path,
                                     )
-                                    addon_ocr_json = self._sync_ocr_pdf_via_addon(
-                                        pdf_path,
-                                        self._addon_api_url,
-                                        template_id=template_id,
-                                        api_token=self._addon_api_token,
-                                    )
-                                    pdf_attrs: dict[str, Any] = (
-                                        extract_attributes_from_addon_ocr_json(
-                                            addon_ocr_json,
-                                            pdf_path=pdf_path,
-                                            json_dir=self._json_dir,
+                                    # Extract additional attributes from the
+                                    # PDF (e.g. consumption for Metrogas).
+                                    # PDF values override email-derived values.
+                                    #
+                                    # For common_expenses and hot_water: when the
+                                    # Concierge addon is available use its OCR API
+                                    # instead of the internal pdfminer extractor.
+                                    # ``None`` means the startup grace period has
+                                    # postponed the health check; it does *not*
+                                    # mean that the add-on is unavailable.  Try
+                                    # the configured/default endpoint in that
+                                    # state so the first coordinator refresh can
+                                    # already populate PDF-only sensors.  A failed
+                                    # request is harmless because the extraction
+                                    # path below immediately falls back to the
+                                    # internal extractor.  Only skip the add-on
+                                    # after an actual availability check returned
+                                    # ``False``.
+                                    use_addon = (
+                                        should_attempt_addon(
+                                            self._addon_available,
+                                            forced_refresh=self._force_addon_attempt,
                                         )
-                                        if addon_ocr_json
-                                        else {}
-                                    )
-                                    extraction_source = (
-                                        "addon_template"
-                                        if template_id and pdf_attrs
-                                        else "addon_raw"
-                                    )
-                                    if (
-                                        template_id
-                                        and common_expenses_needs_fallback(pdf_attrs)
-                                    ):
-                                        # Structured template responses can be
-                                        # valid but incomplete.  Request raw OCR
-                                        # as well to fill the remaining sensors.
-                                        raw_ocr_json = self._sync_ocr_pdf_via_addon(
-                                            pdf_path,
-                                            self._addon_api_url,
-                                            api_token=self._addon_api_token,
+                                        and service_type in (
+                                            SERVICE_TYPE_COMMON_EXPENSES,
+                                            SERVICE_TYPE_HOT_WATER,
                                         )
-                                        raw_attrs = (
-                                            extract_attributes_from_addon_ocr_json(
-                                                raw_ocr_json,
-                                                pdf_path=pdf_path,
-                                                json_dir=self._json_dir,
-                                            )
-                                            if raw_ocr_json
-                                            else {}
+                                    )
+                                    if use_addon:
+                                        available_scheduled_outputs = (
+                                            self._addon_scheduled_outputs
                                         )
-                                        if merge_missing_extracted_attributes(
-                                            pdf_attrs, raw_attrs
+                                        template_id: str | None = (
+                                            ADDON_COMMON_EXPENSES_TEMPLATE_ID
+                                        )
+                                        if (
+                                            available_scheduled_outputs is not None
+                                            and ADDON_COMMON_EXPENSES_TEMPLATE_ID
+                                            not in available_scheduled_outputs
                                         ):
-                                            extraction_source = (
-                                                "addon_template+raw"
-                                                if template_id
-                                                else "addon_raw"
+                                            template_id = None
+                                            _LOGGER.debug(
+                                                "Concierge Services [%s]: addon /status "
+                                                "scheduled_outputs=%s does not include '%s'; "
+                                                "using raw OCR response",
+                                                service_name,
+                                                list(available_scheduled_outputs),
+                                                ADDON_COMMON_EXPENSES_TEMPLATE_ID,
                                             )
-                                    if common_expenses_needs_fallback(pdf_attrs):
                                         _LOGGER.info(
-                                            "Concierge Services [%s]: addon OCR "
-                                            "left sensor attributes incomplete for "
-                                            "'%s'; using internal extractor as fallback",
+                                            "Concierge Services [%s]: using Concierge "
+                                            "addon OCR API for PDF '%s'",
                                             service_name,
                                             pdf_path,
                                         )
-                                        internal_attrs = extract_attributes_from_pdf(
+                                        addon_ocr_json = self._sync_ocr_pdf_via_addon(
+                                            pdf_path,
+                                            self._addon_api_url,
+                                            template_id=template_id,
+                                            api_token=self._addon_api_token,
+                                        )
+                                        pdf_attrs: dict[str, Any] = (
+                                            extract_attributes_from_addon_ocr_json(
+                                                addon_ocr_json,
+                                                pdf_path=pdf_path,
+                                                json_dir=self._json_dir,
+                                            )
+                                            if addon_ocr_json
+                                            else {}
+                                        )
+                                        extraction_source = (
+                                            "addon_template"
+                                            if template_id and pdf_attrs
+                                            else "addon_raw"
+                                        )
+                                        if (
+                                            template_id
+                                            and common_expenses_needs_fallback(pdf_attrs)
+                                        ):
+                                            # Structured template responses can be
+                                            # valid but incomplete.  Request raw OCR
+                                            # as well to fill the remaining sensors.
+                                            raw_ocr_json = self._sync_ocr_pdf_via_addon(
+                                                pdf_path,
+                                                self._addon_api_url,
+                                                api_token=self._addon_api_token,
+                                            )
+                                            raw_attrs = (
+                                                extract_attributes_from_addon_ocr_json(
+                                                    raw_ocr_json,
+                                                    pdf_path=pdf_path,
+                                                    json_dir=self._json_dir,
+                                                )
+                                                if raw_ocr_json
+                                                else {}
+                                            )
+                                            if merge_missing_extracted_attributes(
+                                                pdf_attrs, raw_attrs
+                                            ):
+                                                extraction_source = (
+                                                    "addon_template+raw"
+                                                    if template_id
+                                                    else "addon_raw"
+                                                )
+                                        if common_expenses_needs_fallback(pdf_attrs):
+                                            _LOGGER.info(
+                                                "Concierge Services [%s]: addon OCR "
+                                                "left sensor attributes incomplete for "
+                                                "'%s'; using internal extractor as fallback",
+                                                service_name,
+                                                pdf_path,
+                                            )
+                                            internal_attrs = extract_attributes_from_pdf(
+                                                pdf_path,
+                                                service_type,
+                                                str(self._cfg.get(CONF_OCRSPACE_API_KEY, "")),
+                                                json_dir=self._json_dir,
+                                            )
+                                            if merge_missing_extracted_attributes(
+                                                pdf_attrs, internal_attrs
+                                            ):
+                                                extraction_source += "+internal"
+                                        reconcile_common_expenses_amounts(
+                                            pdf_attrs,
+                                            confidence=pdf_attrs.setdefault(
+                                                "_confidence", {}
+                                            ),
+                                            derived_score=CONF_SCORE_DERIVED,
+                                            override_score=CONF_SCORE_OVERRIDE,
+                                        )
+                                    else:
+                                        pdf_attrs = extract_attributes_from_pdf(
                                             pdf_path,
                                             service_type,
                                             str(self._cfg.get(CONF_OCRSPACE_API_KEY, "")),
                                             json_dir=self._json_dir,
                                         )
-                                        if merge_missing_extracted_attributes(
-                                            pdf_attrs, internal_attrs
-                                        ):
-                                            extraction_source += "+internal"
-                                    reconcile_common_expenses_amounts(
-                                        pdf_attrs,
-                                        confidence=pdf_attrs.setdefault(
-                                            "_confidence", {}
-                                        ),
-                                        derived_score=CONF_SCORE_DERIVED,
-                                        override_score=CONF_SCORE_OVERRIDE,
-                                    )
-                                else:
-                                    pdf_attrs = extract_attributes_from_pdf(
-                                        pdf_path,
-                                        service_type,
-                                        str(self._cfg.get(CONF_OCRSPACE_API_KEY, "")),
-                                        json_dir=self._json_dir,
-                                    )
-                                latest_attributes.update(pdf_attrs)
-                                if use_addon:
-                                    missing_fields = missing_required_ocr_fields(
-                                        latest_attributes,
-                                        hot_water_only=service_type == SERVICE_TYPE_HOT_WATER,
-                                    )
-                                    if missing_fields:
-                                        _LOGGER.warning(
-                                            "Concierge Services [%s]: extraction for '%s' "
-                                            "is incomplete after internal fallback; "
-                                            "missing required fields: %s",
-                                            service_name,
-                                            pdf_path,
-                                            ", ".join(missing_fields),
+                                    latest_attributes.update(pdf_attrs)
+                                    if use_addon:
+                                        missing_fields = missing_required_ocr_fields(
+                                            latest_attributes,
+                                            hot_water_only=service_type == SERVICE_TYPE_HOT_WATER,
                                         )
-                                if service_type == SERVICE_TYPE_COMMON_EXPENSES:
-                                    set_common_expenses_diagnostics(
-                                        latest_attributes,
-                                        source=extraction_source,
-                                    )
+                                        if missing_fields:
+                                            _LOGGER.warning(
+                                                "Concierge Services [%s]: extraction for '%s' "
+                                                "is incomplete after internal fallback; "
+                                                "missing required fields: %s",
+                                                service_name,
+                                                pdf_path,
+                                                ", ".join(missing_fields),
+                                            )
+                                    if service_type == SERVICE_TYPE_COMMON_EXPENSES:
+                                        set_common_expenses_diagnostics(
+                                            latest_attributes,
+                                            source=extraction_source,
+                                        )
 
-                                pdf_attr_keys = [
-                                    k for k in pdf_attrs if not k.startswith("_")
-                                ]
-                                if pdf_attr_keys:
-                                    _LOGGER.info(
-                                        "Concierge Services [%s]: attributes extracted "
-                                        "from PDF — %s",
-                                        service_name,
-                                        ", ".join(
-                                            f"{k}={pdf_attrs[k]!r}"
-                                            for k in pdf_attr_keys
-                                        ),
-                                    )
+                                    pdf_attr_keys = [
+                                        k for k in pdf_attrs if not k.startswith("_")
+                                    ]
+                                    if pdf_attr_keys:
+                                        _LOGGER.info(
+                                            "Concierge Services [%s]: attributes extracted "
+                                            "from PDF — %s",
+                                            service_name,
+                                            ", ".join(
+                                                f"{k}={pdf_attrs[k]!r}"
+                                                for k in pdf_attr_keys
+                                            ),
+                                        )
+                                    else:
+                                        _LOGGER.debug(
+                                            "Concierge Services [%s]: no attributes "
+                                            "extracted from PDF",
+                                            service_name,
+                                        )
+
                                 else:
+                                    if service_type == SERVICE_TYPE_COMMON_EXPENSES:
+                                        set_common_expenses_diagnostics(
+                                            latest_attributes,
+                                            source="none",
+                                            error="bill_pdf_not_found",
+                                        )
                                     _LOGGER.debug(
-                                        "Concierge Services [%s]: no attributes "
-                                        "extracted from PDF",
+                                        "Concierge Services [%s]: no PDF attachment found "
+                                        "in matching email",
                                         service_name,
                                     )
-
-                            else:
+                            except Exception as pdf_err:
                                 if service_type == SERVICE_TYPE_COMMON_EXPENSES:
                                     set_common_expenses_diagnostics(
                                         latest_attributes,
-                                        source="none",
-                                        error="bill_pdf_not_found",
+                                        source="error",
+                                        error=f"{type(pdf_err).__name__}: {pdf_err}",
                                     )
-                                _LOGGER.debug(
-                                    "Concierge Services [%s]: no PDF attachment found "
-                                    "in matching email",
-                                    service_name,
+                                _LOGGER.warning(
+                                    "PDF download failed for service '%s': %s",
+                                    service_id, pdf_err,
                                 )
-                        except Exception as pdf_err:
-                            if service_type == SERVICE_TYPE_COMMON_EXPENSES:
-                                set_common_expenses_diagnostics(
-                                    latest_attributes,
-                                    source="error",
-                                    error=f"{type(pdf_err).__name__}: {pdf_err}",
-                                )
-                            _LOGGER.warning(
-                                "PDF download failed for service '%s': %s",
-                                service_id, pdf_err,
-                            )
+                            if not matches_customer_number(expected_customer, latest_attributes.get("customer_number")):
+                                _LOGGER.debug("Concierge Services [%s]: ignoring bill with a different or missing customer number", service_name)
+                                continue
+                            if expected_customer and pdf_path:
+                                destination = Path(self._pdf_dir) / Path(pdf_path).name
+                                destination.parent.mkdir(parents=True, exist_ok=True)
+                                shutil.copyfile(pdf_path, destination)
+                                pdf_path = str(destination)
+                                latest_attributes["pdf_path"] = pdf_path
+                        matched_email = True
+                        accepted_fingerprint = fingerprint
                         emission_str = latest_attributes.get("emission_date")
                         bill_date, bill_date_source = resolve_bill_date(
                             latest_attributes,
@@ -2368,12 +2408,12 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             if newest_bill is not None:
                 latest_date, latest_attributes = newest_bill
-            result["last_updated"] = latest_date
-            result["attributes"] = latest_attributes
+            result["last_updated"] = latest_date if matched_email else None
+            result["attributes"] = latest_attributes if matched_email else {}
             if collect_history:
                 result["historical_bills"] = historical_bills
             if matched_email:
-                result["email_fingerprint"] = fingerprint
+                result["email_fingerprint"] = accepted_fingerprint
 
             if not matched_email:
                 _LOGGER.warning(

@@ -20,7 +20,7 @@
 
 **Concierge HA Integration** is a custom integration for [Home Assistant](https://www.home-assistant.io) that allows you to manage utility bills (electricity, water, gas, etc.) received by email. The integration automatically detects services, extracts information from emails, and creates devices and sensors for each service with billing data.
 
-Version **2.0.1** adds Home Assistant 2026.11 Marketplace metadata and a reproducibly pinned PDF parsing dependency.
+Version **2.2.0** adds customer/account number filters to separate bills from different addresses, and shows hot water included in common-expenses receipts with its own chart and entity group.
 
 > **🇨🇱 Geographic scope — Chile only**
 > 
@@ -28,7 +28,7 @@ Version **2.0.1** adds Home Assistant 2026.11 Marketplace metadata and a reprodu
 
 ---
 
-## Panel Concierge (v2.1.2)
+## Panel Concierge (v2.2.0)
 
 La integración agrega **Concierge** a la barra lateral de Home Assistant, sin
 instalar tarjetas adicionales ni editar YAML:
@@ -50,6 +50,15 @@ instalar tarjetas adicionales ni editar YAML:
 - Los nombres genéricos de los servicios siguen el idioma de Home Assistant
   (español, inglés, alemán, francés y portugués, con inglés como alternativa).
   Los nombres personalizados se conservan.
+- Puedes registrar el **número de cliente / cuenta** al agregar o reconfigurar un
+  servicio. Con el filtro activo se ignoran boletas de otros números o sin número
+  identificable. Los PDFs quedan separados por cuenta y el historial se reconstruye
+  al cambiar el filtro.
+- Si gastos comunes incluye **agua caliente**, el panel la muestra con gráfico y
+  entidades propios. El gráfico de gastos comunes descuenta ese cargo para evitar
+  duplicarlo; la entidad del total del comprobante mantiene el valor completo.
+  Al actualizar se reconstruye el historial de gastos comunes desde los correos
+  disponibles para separar ambos costos.
 - Cada servicio agrupa sus entidades en un acordeón que empieza colapsado.
   Pulsa una entidad para abrir su diálogo de Home Assistant.
 - El helper **`input_boolean.concierge_show_panel`** controla la visibilidad:
@@ -520,7 +529,37 @@ Use the **ADD DEVICE** button on the integration card:
 - Set its **Billing interval (months)** from 1 to 24 (the default is `1`)
 - Repeat for each service you want to track
 - Each service can be reconfigured later via its device page to change its name or
-  billing interval without removing and adding the device again
+  billing interval and customer/account number without removing and adding the device again
+
+#### Hot water included in common expenses
+
+If a common-expenses receipt includes hot-water data, the panel automatically
+shows **Hot Water** as a separate service, with its own monthly cost chart and
+its consumption, unit price, amount and meter-reading entities. The existing
+sensors retain their IDs and remain linked to the source device in Home Assistant.
+No extra service needs to be configured.
+
+The common-expenses chart deducts the identified hot-water charge so the two
+charts do not count the same amount twice. The total-receipt entity keeps the
+full payable amount, and the shared PDF stays under Common Expenses. On upgrade,
+the common-expenses chart history is rebuilt from available inbox messages to
+separate the two costs. Both histories follow the source service's customer filter.
+
+#### Filter bills by customer number
+
+When the same provider emails bills for multiple addresses, enter the **Customer /
+account number** for your current address when adding or reconfiguring its service
+device. You can find it on your bill. Leave the field empty to accept every account.
+The integration compares the number extracted from the email and PDF, ignoring
+spaces, dots and hyphens while preserving leading zeros and check digits. With a
+filter configured, bills with another number or no readable number are skipped,
+and scanning continues to find a matching bill. The integration does not select an
+account automatically, since it cannot determine which address is your current one.
+
+Changing the filter rebuilds that service's 24-month chart from available inbox
+messages and uses a separate PDF archive for the selected account. Previously
+saved PDFs remain on disk but are excluded from that account's panel. Services
+without a configured customer number retain their existing behavior.
 
 > **Note**: Only one Concierge HA Integration instance is allowed per Home Assistant installation
 > (`single_config_entry`). To monitor a different email account, reconfigure the existing

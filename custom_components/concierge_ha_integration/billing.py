@@ -147,3 +147,22 @@ def is_bill_overdue(
     day = min(last_updated.day, calendar.monthrange(year, month)[1])
     billing_deadline = last_updated.replace(year=year, month=month, day=day)
     return billing_deadline < now
+
+
+def normalize_customer_number(value: object) -> str:
+    """Ignore display separators while preserving leading zeros and check digits."""
+    if value is None:
+        return ""
+    return re.sub(r"[.\s-]+", "", str(value)).casefold()
+
+
+def matches_customer_number(expected: object, actual: object) -> bool:
+    """Unfiltered services accept all bills; filtered ones require an exact account."""
+    wanted = normalize_customer_number(expected)
+    return not wanted or wanted == normalize_customer_number(actual)
+
+
+def customer_document_slug(service_id: str, customer_number: object) -> str:
+    """Keep each account's accepted archive separate from legacy unfiltered PDFs."""
+    number = normalize_customer_number(customer_number)
+    return f"{service_id}_account_{number.encode('utf-8').hex()}" if number else service_id

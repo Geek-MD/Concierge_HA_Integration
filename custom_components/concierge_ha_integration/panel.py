@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +21,11 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .billing import parse_bill_date
+from .billing import (
+    customer_document_slug, matches_customer_number, normalize_customer_number, parse_bill_date,
+)
 from .const import (
-    CONF_SERVICE_ID, CONF_SERVICE_NAME, CONF_SERVICE_TYPE, DOMAIN, PDF_FILES_PER_SERVICE,
+    CONF_CUSTOMER_NUMBER, CONF_SERVICE_ID, CONF_SERVICE_NAME, CONF_SERVICE_TYPE, DOMAIN, PDF_FILES_PER_SERVICE,
     PDF_SUBDIR,
 )
 from .cost_history import HISTORY_MONTHS, monthly_totals, record_bill
@@ -88,14 +91,33 @@ class ConciergePanel:
                 self.backfilled = set(stored.get("backfilled", []))
         else:
             self.history = stored
+        # Totals from a previous account (or the unfiltered archive) cannot be trusted.
+        saved_customers = stored.get("customer_numbers", {})
+        for sub_id, sub in self.entry.subentries.items():  # type: ignore[attr-defined]
+            current = normalize_customer_number(sub.data.get(CONF_CUSTOMER_NUMBER))
+            account_changed = current != saved_customers.get(sub_id, "")
+            needs_split = (
+                sub.data.get(CONF_SERVICE_TYPE) == "common_expenses"
+                and not stored.get("common_expenses_split")
+            )
+            if account_changed or needs_split:
+                self.history.pop(sub_id, None)
+                self.history.pop(self._hot_water_id(sub_id), None)
+                self.backfilled.discard(sub_id)
 
     def _stored_history(self) -> dict[str, Any]:
         """Save coverage separately so an empty scan is still remembered."""
         return {
             "window_months": HISTORY_MONTHS,
             "pdfs_per_service": PDF_FILES_PER_SERVICE,
+            "common_expenses_split": True,
             "bills": self.history,
             "backfilled": sorted(self.backfilled),
+            "customer_numbers": {
+                sub_id: normalize_customer_number(sub.data.get(CONF_CUSTOMER_NUMBER))
+                for sub_id, sub in self.entry.subentries.items()  # type: ignore[attr-defined]
+                if normalize_customer_number(sub.data.get(CONF_CUSTOMER_NUMBER))
+            },
         }
 
     async def async_setup(self) -> None:
@@ -124,6 +146,24 @@ class ConciergePanel:
         self._updated()
         await self.async_visibility()
 
+    @staticmethod
+    def _hot_water_id(sub_id: str) -> str:
+        """Give the embedded service a stable ID scoped to its source account."""
+        return f"{sub_id}:hot_water"
+
+    def _is_hot_water_entity(self, entity: Any, sub_id: str) -> bool:
+        """Use registry unique IDs so renaming a sensor never changes its group."""
+        prefix = f"{self.entry.entry_id}_{sub_id}_gc_hw_"
+        return entity.unique_id in {
+            prefix + suffix
+            for suffix in ("consumption", "cost_per_m3", "amount", "prev_reading", "curr_reading")
+        }
+
+    @staticmethod
+    def _valid_amount(value: object) -> bool:
+        """Keep missing, boolean and non-finite extraction results out of charts."""
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
     @callback
     def _updated(self) -> None:
         """Record only valid bill amounts, including manual corrections."""
@@ -143,10 +183,28 @@ class ConciergePanel:
                 changed = True
             for bill in [*(historical_bills or []), data]:
                 attrs = bill.get("attributes", {})
+                if not matches_customer_number(sub.data.get(CONF_CUSTOMER_NUMBER), attrs.get("customer_number")):
+                    continue
                 issued = parse_bill_date(attrs.get("emission_date")) or parse_bill_date(bill.get("last_updated"))
                 if issued:
+                    amount = attrs.get(key)
+                    if sub.data.get(CONF_SERVICE_TYPE) == "common_expenses":
+                        hot_water = attrs.get("hot_water_amount")
+                        if not self._valid_amount(hot_water):
+                            # A partial OCR result must not fold an already
+                            # identified hot-water charge back into common expenses.
+                            hot_water = self.history.get(self._hot_water_id(sub_id), {}).get(
+                                issued.isoformat(), {}
+                            ).get("amount")
+                        if self._valid_amount(hot_water):
+                            changed |= record_bill(
+                                self.history, self._hot_water_id(sub_id), issued,
+                                hot_water, dt_util.now().date(),
+                            )
+                            if self._valid_amount(amount):
+                                amount -= hot_water
                     changed |= record_bill(
-                        self.history, sub_id, issued, attrs.get(key), dt_util.now().date()
+                        self.history, sub_id, issued, amount, dt_util.now().date()
                     )
         if changed:
             self.store.async_delay_save(self._stored_history, 2)
@@ -166,12 +224,15 @@ class ConciergePanel:
                     webcomponent_name="concierge-panel",
                     sidebar_title="Concierge",
                     sidebar_icon="mdi:receipt-text",
-                    module_url=f"{MODULE_URL}?v=2.1.2",
+                    module_url=f"{MODULE_URL}?v=2.2.0",
                 )
 
     def _service_slugs(self) -> dict[str, str]:
         return {
-            sub_id: normalize_service_id(sub.data.get(CONF_SERVICE_ID, sub_id))
+            sub_id: customer_document_slug(
+                normalize_service_id(sub.data.get(CONF_SERVICE_ID, sub_id)),
+                sub.data.get(CONF_CUSTOMER_NUMBER),
+            )
             for sub_id, sub in self.entry.subentries.items()  # type: ignore[attr-defined]
         }
 
@@ -184,20 +245,61 @@ class ConciergePanel:
         registry = er.async_get(self.hass)
         entities = er.async_entries_for_config_entry(registry, self.entry.entry_id)
         today = dt_util.now().date()
-        return {"services": [
-            {
+        services: list[dict[str, Any]] = []
+        current_services = (self.coordinator.data or {}).get("services", {})
+        for sub_id, sub in self.entry.subentries.items():  # type: ignore[attr-defined]
+            common_expenses = sub.data.get(CONF_SERVICE_TYPE) == "common_expenses"
+            hot_water_id = self._hot_water_id(sub_id)
+            hot_water_history = self.history.get(hot_water_id, {})
+            current_attrs = current_services.get(sub_id, {}).get("attributes", {})
+            has_hot_water = common_expenses and (
+                bool(hot_water_history)
+                or (
+                    matches_customer_number(
+                        sub.data.get(CONF_CUSTOMER_NUMBER), current_attrs.get("customer_number")
+                    )
+                    and any(
+                        self._valid_amount(current_attrs.get(key))
+                        for key in (
+                            "hot_water_amount", "hot_water_consumption", "hot_water_cost_per_m3",
+                            "hot_water_reading_prev", "hot_water_reading_curr",
+                        )
+                    )
+                )
+            )
+            service_entities = [
+                entity for entity in entities
+                if entity.config_subentry_id == sub_id  # type: ignore[attr-defined]
+            ]
+            main_entities = []
+            hot_water_entities = []
+            for entity in service_entities:
+                item = {"entity_id": entity.entity_id, "disabled": bool(entity.disabled_by)}
+                if common_expenses and self._is_hot_water_entity(entity, sub_id):
+                    hot_water_entities.append(item)
+                else:
+                    main_entities.append(item)
+            services.append({
                 "id": sub_id,
                 "name": sub.data.get(CONF_SERVICE_NAME, sub.title),
                 "service_type": sub.data.get(CONF_SERVICE_TYPE),
                 "months": monthly_totals(self.history.get(sub_id, {}), today),
                 "documents": documents.get(slugs.get(sub_id, ""), []),
-                "entities": [
-                    {"entity_id": entity.entity_id, "disabled": bool(entity.disabled_by)}
-                    for entity in entities if entity.config_subentry_id == sub_id  # type: ignore[attr-defined]
-                ],
-            }
-            for sub_id, sub in self.entry.subentries.items()  # type: ignore[attr-defined]
-        ]}
+                "entities": main_entities,
+                "excludes_hot_water": bool(has_hot_water),
+            })
+            if has_hot_water:
+                services.append({
+                    "id": hot_water_id,
+                    "parent_id": sub_id,
+                    "name": "Hot Water",
+                    "service_type": "hot_water",
+                    "months": monthly_totals(hot_water_history, today),
+                    # The shared receipt stays under its source service.
+                    "documents": [],
+                    "entities": hot_water_entities,
+                })
+        return {"services": services}
 
     async def async_read_document(self, filename: str) -> bytes | None:
         """Read a cached document off the Home Assistant event loop."""
