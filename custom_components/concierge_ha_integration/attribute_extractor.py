@@ -191,7 +191,7 @@ _TOTAL_LABELS = re.compile(
 # Label patterns that precede a customer/account number
 # "de" is optional to match both "Número de Cliente:" and "Número Cliente:" (Metrogas)
 _CUSTOMER_LABELS = re.compile(
-    r"(?:n[úu]mero\s+(?:de\s+)?(?:cuenta|cliente)|n[°º]\s*(?:cuenta|cliente)"
+    r"(?:(?:n[úu]mero|n[°º]|nro\.?|n[úu]m\.?|no\.)\s*(?:de\s+)?(?:cuenta|cliente)"
     r"|cuenta\s+n[°º]?|cliente\s+n[°º]?|customer\s+(?:number|no\.?)|account\s+(?:number|no\.?))"
     r"[:\s]+",
     re.IGNORECASE,
@@ -331,7 +331,7 @@ def _extract_customer_number(text: str) -> str | None:
     for label_match in _CUSTOMER_LABELS.finditer(text):
         rest = text[label_match.end():]
         # Grab first sequence of digits (possibly formatted with dots/dashes)
-        num_match = re.search(r"([0-9][0-9.\-]{0,19})", rest[:80])
+        num_match = re.search(r"([0-9][0-9.\-]{0,19}(?:[kK]\b)?)", rest[:80])
         if num_match:
             return num_match.group(1).strip()
     return None

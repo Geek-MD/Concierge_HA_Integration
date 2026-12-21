@@ -18,6 +18,7 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_ADDON_API_TOKEN,
     CONF_BILLING_INTERVAL_MONTHS,
+    CONF_CUSTOMER_NUMBER,
     CONF_EMAIL,
     CONF_IMAP_PORT,
     CONF_IMAP_SERVER,
@@ -293,6 +294,7 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
                         CONF_BILLING_INTERVAL_MONTHS: user_input[
                             CONF_BILLING_INTERVAL_MONTHS
                         ],
+                        CONF_CUSTOMER_NUMBER: user_input.get(CONF_CUSTOMER_NUMBER, "").strip(),
                         CONF_SAMPLE_FROM: selected.sample_from,
                         CONF_SAMPLE_SUBJECT: selected.sample_subject,
                         "email_count": selected.email_count,
@@ -340,6 +342,9 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_SERVICE_ID): vol.In(service_options),
+                    vol.Optional(
+                        CONF_CUSTOMER_NUMBER, default=""
+                    ): str,
                     vol.Required(
                         CONF_BILLING_INTERVAL_MONTHS,
                         default=DEFAULT_BILLING_INTERVAL_MONTHS,
@@ -381,6 +386,9 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
             },
             data_schema=vol.Schema(
                 {
+                    vol.Optional(
+                        CONF_CUSTOMER_NUMBER, default=""
+                    ): str,
                     vol.Required(
                         CONF_BILLING_INTERVAL_MONTHS,
                         default=DEFAULT_BILLING_INTERVAL_MONTHS,
@@ -403,6 +411,7 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
             entry = self._get_entry()  # type: ignore[attr-defined]
             subentry_data = {
                 **self._discovery_data,
+                CONF_CUSTOMER_NUMBER: user_input.get(CONF_CUSTOMER_NUMBER, "").strip(),
                 CONF_BILLING_INTERVAL_MONTHS: user_input[CONF_BILLING_INTERVAL_MONTHS],
             }
             subentry = config_entries.ConfigSubentry(  # type: ignore[attr-defined]
@@ -424,6 +433,9 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
             },
             data_schema=vol.Schema(
                 {
+                    vol.Optional(
+                        CONF_CUSTOMER_NUMBER, default=""
+                    ): str,
                     vol.Required(
                         CONF_BILLING_INTERVAL_MONTHS,
                         default=DEFAULT_BILLING_INTERVAL_MONTHS,
@@ -452,6 +464,7 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
                 data={
                     **current,
                     CONF_SERVICE_NAME: new_name,
+                    CONF_CUSTOMER_NUMBER: user_input.get(CONF_CUSTOMER_NUMBER, "").strip(),
                     CONF_BILLING_INTERVAL_MONTHS: billing_interval,
                 },
             )
@@ -463,6 +476,9 @@ class ServiceSubentryFlowHandler(config_entries.ConfigSubentryFlow):  # type: ig
                     vol.Required(
                         CONF_SERVICE_NAME,
                         default=current.get(CONF_SERVICE_NAME, ""),
+                    ): str,
+                    vol.Optional(
+                        CONF_CUSTOMER_NUMBER, default=current.get(CONF_CUSTOMER_NUMBER, "")
                     ): str,
                     vol.Required(
                         CONF_BILLING_INTERVAL_MONTHS,

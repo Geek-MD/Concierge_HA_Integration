@@ -11,6 +11,7 @@ const SERVICE_NAMES = {
 };
 const UI = {
   en: {
+    excludesHotWater: "Hot water is deducted from these amounts and shown separately.",
     heading: "Monthly costs", period: "Chart period", months: n => `${n} months`,
     total: "Period total", average: "Monthly average", missing: "No data",
     coverage: (known, n) => `${known} of ${n} months with data`,
@@ -25,6 +26,7 @@ const UI = {
     folio: "Document no.", pdfError: "Could not open the PDF. Try again or check that it is still available.",
   },
   es: {
+    excludesHotWater: "El agua caliente se muestra por separado y se descuenta de estos montos.",
     heading: "Costos mensuales", period: "Período de los gráficos", months: n => `${n} meses`,
     total: "Total del período", average: "Promedio mensual", missing: "Sin datos",
     coverage: (known, n) => `${known} de ${n} meses con datos`,
@@ -329,6 +331,7 @@ class ConciergePanel extends HTMLElement {
       grid.append(card);
       const name = serviceName(service, this._language);
       this._text(card, "h3", name);
+      if (service.excludes_hot_water) this._text(card, "small", ui.excludesHotWater);
       const months = service.months.slice(-this._period);
       const known = months.filter(month => Number.isFinite(month.amount));
       const total = known.reduce((sum, month) => sum + month.amount, 0);

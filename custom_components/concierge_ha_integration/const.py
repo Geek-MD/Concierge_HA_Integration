@@ -12,6 +12,7 @@ CONF_PASSWORD = "password"
 CONF_ADDON_API_TOKEN = "addon_api_token"
 
 # Subentry configuration keys
+CONF_CUSTOMER_NUMBER = "customer_number"
 CONF_SERVICE_ID = "service_id"
 CONF_SERVICE_NAME = "service_name"
 CONF_SERVICE_TYPE = "service_type"

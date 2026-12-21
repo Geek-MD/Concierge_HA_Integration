@@ -86,14 +86,22 @@
           "description": "{count} compte(s) de service disponible(s) à ajouter. Sélectionnez celui à configurer comme appareil :",
           "data": {
             "service_id": "Service",
-            "billing_interval_months": "Intervalle de facturation (mois)"
+            "billing_interval_months": "Intervalle de facturation (mois)",
+            "customer_number": "Numéro de client / compte"
+          },
+          "data_description": {
+            "customer_number": "Facultatif. Saisissez le numéro de votre domicile actuel. Seules les factures avec ce numéro seront acceptées. Les numéros différents ou illisibles seront ignorés. Laissez vide pour accepter tous les comptes."
           }
         },
         "discovery_confirm": {
           "title": "Détecté : {service_name}",
           "description": "{service_name} a été détecté dans la boîte de réception ({email_count} e-mail(s)). Voulez-vous l'ajouter comme appareil de service ?",
           "data": {
-            "billing_interval_months": "Intervalle de facturation (mois)"
+            "billing_interval_months": "Intervalle de facturation (mois)",
+            "customer_number": "Numéro de client / compte"
+          },
+          "data_description": {
+            "customer_number": "Facultatif. Saisissez le numéro de votre domicile actuel. Seules les factures avec ce numéro seront acceptées. Les numéros différents ou illisibles seront ignorés. Laissez vide pour accepter tous les comptes."
           }
         },
         "reconfigure": {
@@ -101,7 +109,11 @@
           "description": "Mettez à jour les paramètres de cet appareil de service",
           "data": {
             "service_name": "Nom du service",
-            "billing_interval_months": "Intervalle de facturation (mois)"
+            "billing_interval_months": "Intervalle de facturation (mois)",
+            "customer_number": "Numéro de client / compte"
+          },
+          "data_description": {
+            "customer_number": "Facultatif. Saisissez le numéro de votre domicile actuel. Seules les factures avec ce numéro seront acceptées. Les numéros différents ou illisibles seront ignorés. Laissez vide pour accepter tous les comptes."
           }
         }
       },

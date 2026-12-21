@@ -86,14 +86,22 @@
           "description": "Se encontraron {count} cuenta(s) de servicio disponibles para agregar. Seleccione cuál desea configurar como dispositivo:",
           "data": {
             "service_id": "Servicio",
-            "billing_interval_months": "Intervalo de facturación (meses)"
+            "billing_interval_months": "Intervalo de facturación (meses)",
+            "customer_number": "Número de cliente / cuenta"
+          },
+          "data_description": {
+            "customer_number": "Opcional. Ingresa el número de tu domicilio actual. Solo se aceptarán boletas con ese número; las de otro número o sin número legible serán ignoradas. Déjalo vacío para aceptar todas las cuentas."
           }
         },
         "discovery_confirm": {
           "title": "Detectado: {service_name}",
           "description": "Se detectó {service_name} en la bandeja de entrada ({email_count} correo(s)). ¿Desea agregarlo como dispositivo de servicio?",
           "data": {
-            "billing_interval_months": "Intervalo de facturación (meses)"
+            "billing_interval_months": "Intervalo de facturación (meses)",
+            "customer_number": "Número de cliente / cuenta"
+          },
+          "data_description": {
+            "customer_number": "Opcional. Ingresa el número de tu domicilio actual. Solo se aceptarán boletas con ese número; las de otro número o sin número legible serán ignoradas. Déjalo vacío para aceptar todas las cuentas."
           }
         },
         "reconfigure": {
@@ -101,7 +109,11 @@
           "description": "Actualice la configuración de este dispositivo de servicio",
           "data": {
             "service_name": "Nombre del Servicio",
-            "billing_interval_months": "Intervalo de facturación (meses)"
+            "billing_interval_months": "Intervalo de facturación (meses)",
+            "customer_number": "Número de cliente / cuenta"
+          },
+          "data_description": {
+            "customer_number": "Opcional. Ingresa el número de tu domicilio actual. Solo se aceptarán boletas con ese número; las de otro número o sin número legible serán ignoradas. Déjalo vacío para aceptar todas las cuentas."
           }
         }
       },

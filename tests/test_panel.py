@@ -1,6 +1,9 @@
 """Panel lifecycle tests with Home Assistant boundaries replaced by fakes."""
 import ast
 import asyncio
+import math
+from contextlib import nullcontext
+from tempfile import TemporaryDirectory
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from test_cost_history import _MODULE as history_module
+from test_billing import _MODULE as billing_module
 
 _ROOT = Path(__file__).parents[1] / "custom_components/concierge_ha_integration"
 
@@ -17,6 +21,13 @@ def panel_namespace():
     tree = ast.parse((_ROOT / "panel.py").read_text())
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
     namespace = {
+        "matches_customer_number": billing_module.matches_customer_number,
+        "normalize_customer_number": billing_module.normalize_customer_number,
+        "customer_document_slug": billing_module.customer_document_slug,
+        "normalize_service_id": lambda value: value,
+        "CONF_CUSTOMER_NUMBER": "customer_number", "CONF_SERVICE_ID": "service_id",
+        "nullcontext": nullcontext, "TemporaryDirectory": TemporaryDirectory,
+        "math": math,
         "asyncio": asyncio, "Store": Mock(), "callback": lambda fn: fn,
         "ToggleEntity": type("ToggleEntity", (), {}),
         "RestoreEntity": type("RestoreEntity", (), {}),
@@ -65,7 +76,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await self.panel.async_unload()
         self.panel.store.async_save.assert_awaited_once_with({
             "window_months": 24, "pdfs_per_service": 12,
-            "bills": self.panel.history, "backfilled": [],
+            "bills": self.panel.history, "backfilled": [], "customer_numbers": {},
+            "common_expenses_split": True,
         })
         await self.panel.async_visibility()
         self.ns["panel_custom"].async_register_panel.assert_not_awaited()

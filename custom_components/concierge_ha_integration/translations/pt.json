@@ -86,14 +86,22 @@
           "description": "Encontrada(s) {count} conta(s) de serviço disponível(is) para adicionar. Selecione qual deseja configurar como dispositivo:",
           "data": {
             "service_id": "Serviço",
-            "billing_interval_months": "Intervalo de faturamento (meses)"
+            "billing_interval_months": "Intervalo de faturamento (meses)",
+            "customer_number": "Número de cliente / conta"
+          },
+          "data_description": {
+            "customer_number": "Opcional. Informe o número do endereço atual. Apenas faturas com esse número serão aceitas. Números diferentes ou ilegíveis serão ignorados. Deixe vazio para aceitar todas as contas."
           }
         },
         "discovery_confirm": {
           "title": "Detectado: {service_name}",
           "description": "{service_name} foi detectado na caixa de entrada ({email_count} e-mail(s)). Deseja adicioná-lo como dispositivo de serviço?",
           "data": {
-            "billing_interval_months": "Intervalo de faturamento (meses)"
+            "billing_interval_months": "Intervalo de faturamento (meses)",
+            "customer_number": "Número de cliente / conta"
+          },
+          "data_description": {
+            "customer_number": "Opcional. Informe o número do endereço atual. Apenas faturas com esse número serão aceitas. Números diferentes ou ilegíveis serão ignorados. Deixe vazio para aceitar todas as contas."
           }
         },
         "reconfigure": {
@@ -101,7 +109,11 @@
           "description": "Atualize as configurações deste dispositivo de serviço",
           "data": {
             "service_name": "Nome do serviço",
-            "billing_interval_months": "Intervalo de faturamento (meses)"
+            "billing_interval_months": "Intervalo de faturamento (meses)",
+            "customer_number": "Número de cliente / conta"
+          },
+          "data_description": {
+            "customer_number": "Opcional. Informe o número do endereço atual. Apenas faturas com esse número serão aceitas. Números diferentes ou ilegíveis serão ignorados. Deixe vazio para aceitar todas as contas."
           }
         }
       },

@@ -82,14 +82,22 @@
           "description": "Found {count} service account(s) available to add. Select which one to configure as a device:",
           "data": {
             "service_id": "Service",
-            "billing_interval_months": "Billing interval (months)"
+            "billing_interval_months": "Billing interval (months)",
+            "customer_number": "Customer / account number"
+          },
+          "data_description": {
+            "customer_number": "Optional. Enter the number for your current address. Only bills with this number will be accepted; bills with a different or unreadable number will be ignored. Leave empty to accept all accounts."
           }
         },
         "discovery_confirm": {
           "title": "Discovered: {service_name}",
           "description": "{service_name} was detected in the inbox ({email_count} email(s)). Do you want to add it as a service device?",
           "data": {
-            "billing_interval_months": "Billing interval (months)"
+            "billing_interval_months": "Billing interval (months)",
+            "customer_number": "Customer / account number"
+          },
+          "data_description": {
+            "customer_number": "Optional. Enter the number for your current address. Only bills with this number will be accepted; bills with a different or unreadable number will be ignored. Leave empty to accept all accounts."
           }
         },
         "reconfigure": {
@@ -97,7 +105,11 @@
           "description": "Update the settings for this service device",
           "data": {
             "service_name": "Service Name",
-            "billing_interval_months": "Billing interval (months)"
+            "billing_interval_months": "Billing interval (months)",
+            "customer_number": "Customer / account number"
+          },
+          "data_description": {
+            "customer_number": "Optional. Enter the number for your current address. Only bills with this number will be accepted; bills with a different or unreadable number will be ignored. Leave empty to accept all accounts."
           }
         }
       },

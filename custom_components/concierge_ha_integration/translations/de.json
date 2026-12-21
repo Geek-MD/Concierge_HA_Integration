@@ -86,14 +86,22 @@
           "description": "{count} Dienstkonto/Dienstkonten zum Hinzufügen gefunden. Wählen Sie aus, welches als Gerät konfiguriert werden soll:",
           "data": {
             "service_id": "Dienst",
-            "billing_interval_months": "Abrechnungsintervall (Monate)"
+            "billing_interval_months": "Abrechnungsintervall (Monate)",
+            "customer_number": "Kunden- / Kontonummer"
+          },
+          "data_description": {
+            "customer_number": "Optional. Geben Sie die Nummer Ihrer aktuellen Adresse ein. Nur Rechnungen mit dieser Nummer werden akzeptiert. Andere oder unlesbare Nummern werden ignoriert. Leer lassen, um alle Konten zu akzeptieren."
           }
         },
         "discovery_confirm": {
           "title": "Erkannt: {service_name}",
           "description": "{service_name} wurde im Posteingang gefunden ({email_count} E-Mail(s)). Möchten Sie es als Servicegerät hinzufügen?",
           "data": {
-            "billing_interval_months": "Abrechnungsintervall (Monate)"
+            "billing_interval_months": "Abrechnungsintervall (Monate)",
+            "customer_number": "Kunden- / Kontonummer"
+          },
+          "data_description": {
+            "customer_number": "Optional. Geben Sie die Nummer Ihrer aktuellen Adresse ein. Nur Rechnungen mit dieser Nummer werden akzeptiert. Andere oder unlesbare Nummern werden ignoriert. Leer lassen, um alle Konten zu akzeptieren."
           }
         },
         "reconfigure": {
@@ -101,7 +109,11 @@
           "description": "Einstellungen dieses Servicegeräts aktualisieren",
           "data": {
             "service_name": "Dienstname",
-            "billing_interval_months": "Abrechnungsintervall (Monate)"
+            "billing_interval_months": "Abrechnungsintervall (Monate)",
+            "customer_number": "Kunden- / Kontonummer"
+          },
+          "data_description": {
+            "customer_number": "Optional. Geben Sie die Nummer Ihrer aktuellen Adresse ein. Nur Rechnungen mit dieser Nummer werden akzeptiert. Andere oder unlesbare Nummern werden ignoriert. Leer lassen, um alle Konten zu akzeptieren."
           }
         }
       },

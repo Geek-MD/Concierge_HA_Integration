@@ -35,6 +35,14 @@ extractor = _load_module("attribute_extractor")
 class AddonStructuredExtractionTests(unittest.TestCase):
     """Verify extraction survives compatible add-on schema variations."""
 
+    def test_customer_number_accepts_common_labels_and_check_digit(self) -> None:
+        for label in ("Número de cliente", "N° de cliente", "Nº cliente", "Nro. de cuenta", "Nro de cuenta", "Account number"):
+            with self.subTest(label=label):
+                attrs = extractor.extract_attributes_from_email_body(
+                    "Tu boleta", f"{label}: 001.234-K\nTotal a pagar: $10.000"
+                )
+                self.assertEqual(attrs["customer_number"], "001.234-K")
+
     def test_email_bill_issue_date_is_extracted_from_provider_labels(self) -> None:
         attrs = extractor.extract_attributes_from_email_body(
             "Tu boleta",
