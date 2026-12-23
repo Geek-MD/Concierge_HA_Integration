@@ -3,6 +3,7 @@ import ast
 from datetime import datetime, timezone
 import logging
 import math
+import os
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,6 +32,8 @@ def method_namespace(name):
         "customer_document_slug": billing.customer_document_slug,
         "matches_customer_number": billing.matches_customer_number,
         "parse_bill_date": billing.parse_bill_date, "resolve_bill_date": billing.resolve_bill_date,
+        "remember_document_customer": documents.remember_document_customer,
+        "preserve_document": documents.preserve_document,
         "list_documents": documents.list_documents, "prune_service_documents": Mock(),
         "_LOGGER": logging.getLogger("test_rebuild"),
     }
@@ -96,6 +99,56 @@ class ServiceRebuildTests(unittest.TestCase):
             self.assertEqual(result["attributes"]["customer_number"], "00123")
             self.assertEqual(result["attributes"]["hot_water_amount"], 30)
             self.assertFalse(result["email_scan_complete"])
+
+    def test_verified_gas_pdf_is_visible_even_when_its_issue_date_is_unreadable(self):
+        ns = method_namespace("_rebuild_service_data")
+        imap = Mock()
+        ns["imaplib"] = SimpleNamespace(IMAP4_SSL=Mock(return_value=imap))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            name = "gas_2026-09_42.pdf"
+            (root / name).write_bytes(b"%PDF-fixture")
+            owner = SimpleNamespace(
+                config_entry=SimpleNamespace(subentries={"gas": SimpleNamespace(data={
+                    "service_type": "gas", "service_id": "gas", "customer_number": "00123",
+                })}), _pdf_dir=directory, _mail_scan_lock=RLock(),
+                _cfg={"imap_server": "example.test", "imap_port": 993, "email": "user", "password": "test-only"},
+                _extract_archived_bill=Mock(return_value={"customer_number": "00123", "total_amount": 90}),
+                _find_latest_email_for_service=Mock(return_value={"scan_completed": True, "scan_errors": 0, "historical_bills": []}),
+            )
+            result = ns["_rebuild_service_data"](owner, "gas")
+            target = billing.customer_document_slug("gas", "00123")
+            accounts = {"gas": (target, "00123")}
+            self.assertEqual(len(documents.list_documents(root, {target}, accounts)[target]), 1)
+            self.assertEqual(documents.read_document(root, name, {target}, accounts), b"%PDF-fixture")
+            self.assertEqual(result["scan_errors"], 1)
+            self.assertEqual(result["historical_bills"], [])
+            ns["prune_service_documents"].assert_not_called()
+
+    def test_latest_saved_revision_wins_when_receipt_date_and_folio_are_equal(self):
+        ns = method_namespace("_rebuild_service_data")
+        ns["imaplib"] = SimpleNamespace(IMAP4_SSL=Mock(return_value=Mock()))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            slug = billing.customer_document_slug("gas", "00123")
+            source = root / "download.tmp"
+            source.write_bytes(b"%PDF-old")
+            old = documents.preserve_document(source, root, f"{slug}_2026-09_42.pdf")
+            source.write_bytes(b"%PDF-new")
+            new = documents.preserve_document(source, root, f"{slug}_2026-09_42.pdf")
+            os.utime(old, ns=(1, 1))
+            os.utime(new, ns=(2, 2))
+            owner = SimpleNamespace(
+                config_entry=SimpleNamespace(subentries={"gas": SimpleNamespace(data={
+                    "service_type": "gas", "service_id": "gas", "customer_number": "00123",
+                })}), _pdf_dir=directory, _mail_scan_lock=RLock(),
+                _cfg={"imap_server": "example.test", "imap_port": 993, "email": "user", "password": "test-only"},
+                _extract_archived_bill=lambda path, kind: {"customer_number": "00123", "emission_date": "2026-09-01", "folio": "42", "total_amount": 120 if Path(path).read_bytes() == b"%PDF-new" else 100},
+                _find_latest_email_for_service=Mock(return_value={"scan_completed": True, "scan_errors": 0, "historical_bills": []}),
+            )
+            result = ns["_rebuild_service_data"](owner, "gas")
+            self.assertEqual(result["attributes"]["total_amount"], 120)
+            self.assertEqual(owner._find_latest_email_for_service.call_args.kwargs["archived_by_folio"]["42"], new)
 
 
 class RebuildPublicationTests(unittest.IsolatedAsyncioTestCase):

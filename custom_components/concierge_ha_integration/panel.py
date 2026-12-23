@@ -29,6 +29,7 @@ from .const import (
     CONF_ADDRESS, CONF_CUSTOMER_NUMBER, CONF_SERVICE_ID, CONF_SERVICE_NAME, CONF_SERVICE_TYPE, DOMAIN, PDF_FILES_PER_SERVICE,
     PDF_SUBDIR,
 )
+from .extraction_diagnostics import recover_hot_water_amount
 from .cost_history import HISTORY_MONTHS, monthly_totals, record_bill
 from .panel_documents import DOCUMENTS_URL, PanelDocument, list_documents, read_document
 from .service_detector import normalize_service_id
@@ -84,6 +85,7 @@ class ConciergePanel:
         self.lock = asyncio.Lock()
         self.active = True
         self.owns_helper = False
+        self.archive_recovered: set[str] = set()
         self.rescans: dict[str, dict[str, Any]] = {}
         self.rebuild_lock = asyncio.Lock()
 
@@ -96,6 +98,8 @@ class ConciergePanel:
                 self.backfilled = set(stored.get("backfilled", []))
         else:
             self.history = stored
+        if stored.get("archive_recovery_version") == 1:
+            self.archive_recovered = set(stored.get("archive_recovered", []))
         # Totals from a previous account (or the unfiltered archive) cannot be trusted.
         saved_customers = stored.get("customer_numbers", {})
         for sub_id, sub in self.entry.subentries.items():  # type: ignore[attr-defined]
@@ -109,6 +113,7 @@ class ConciergePanel:
                 self.history.pop(sub_id, None)
                 self.history.pop(self._hot_water_id(sub_id), None)
                 self.backfilled.discard(sub_id)
+                self.archive_recovered.discard(sub_id)
             elif (
                 sub.data.get(CONF_SERVICE_TYPE) == "common_expenses"
                 and not stored.get("common_expenses_include_hot_water")
@@ -120,12 +125,22 @@ class ConciergePanel:
                     hot_water = hot_water_bills.get(issued, {}).get("amount")
                     if self._valid_amount(bill.get("amount")) and self._valid_amount(hot_water):
                         bill["amount"] += hot_water
+            if sub.data.get(CONF_SERVICE_TYPE) == "common_expenses":
+                for issued, bill in self.history.get(sub_id, {}).items():
+                    bill_date = parse_bill_date(issued)
+                    if bill_date is not None:
+                        record_bill(
+                            self.history, self._hot_water_id(sub_id), bill_date,
+                            bill.get("hot_water_amount"), dt_util.now().date(),
+                        )
 
     def _stored_history(self) -> dict[str, Any]:
         """Save coverage separately so an empty scan is still remembered."""
         return {
             "window_months": HISTORY_MONTHS,
             "pdfs_per_service": PDF_FILES_PER_SERVICE,
+            "archive_recovery_version": 1,
+            "archive_recovered": sorted(self.archive_recovered),
             "common_expenses_split": True,
             "common_expenses_include_hot_water": True,
             "bills": self.history,
@@ -208,8 +223,11 @@ class ConciergePanel:
                 issued = parse_bill_date(attrs.get("emission_date")) or parse_bill_date(bill.get("last_updated"))
                 if issued:
                     amount = attrs.get(key)
+                    hot_water = None
                     if sub.data.get(CONF_SERVICE_TYPE) == "common_expenses":
-                        hot_water = attrs.get("hot_water_amount")
+                        hot_water = recover_hot_water_amount(attrs)
+                        if hot_water is None:
+                            hot_water = self.history.get(sub_id, {}).get(issued.isoformat(), {}).get("hot_water_amount")
                         if self._valid_amount(hot_water):
                             changed |= record_bill(
                                 self.history, self._hot_water_id(sub_id), issued,
@@ -218,6 +236,10 @@ class ConciergePanel:
                     changed |= record_bill(
                         self.history, sub_id, issued, amount, dt_util.now().date()
                     )
+                    recorded = self.history.get(sub_id, {}).get(issued.isoformat())
+                    if recorded is not None and self._valid_amount(hot_water) and recorded.get("hot_water_amount") != hot_water:
+                        recorded["hot_water_amount"] = hot_water
+                        changed = True
         if changed:
             self.store.async_delay_save(self._stored_history, 2)
 
@@ -236,7 +258,7 @@ class ConciergePanel:
                     webcomponent_name="concierge-panel",
                     sidebar_title="Concierge",
                     sidebar_icon="mdi:receipt-text",
-                    module_url=f"{MODULE_URL}?v=2.3.0",
+                    module_url=f"{MODULE_URL}?v=2.3.1",
                 )
 
     def _service_slugs(self) -> dict[str, str]:
@@ -248,11 +270,22 @@ class ConciergePanel:
             for sub_id, sub in self.entry.subentries.items()  # type: ignore[attr-defined]
         }
 
+    def _legacy_accounts(self) -> dict[str, tuple[str, str]]:
+        """Route only verified legacy documents to the configured customer."""
+        return {
+            normalize_service_id(sub.data.get(CONF_SERVICE_ID, sub_id)): (
+                customer_document_slug(normalize_service_id(sub.data.get(CONF_SERVICE_ID, sub_id)), number),
+                number,
+            )
+            for sub_id, sub in self.entry.subentries.items()  # type: ignore[attr-defined]
+            if (number := sub.data.get(CONF_CUSTOMER_NUMBER, ""))
+        }
+
     async def payload(self) -> dict[str, Any]:
         """Use registry IDs so user-renamed entities keep appearing."""
         slugs = self._service_slugs()
         documents: dict[str, list[PanelDocument]] = await self.hass.async_add_executor_job(
-            list_documents, self.pdf_dir, set(slugs.values())
+            list_documents, self.pdf_dir, set(slugs.values()), self._legacy_accounts()
         )
         registry = er.async_get(self.hass)
         entities = er.async_entries_for_config_entry(registry, self.entry.entry_id)
@@ -362,6 +395,16 @@ class ConciergePanel:
             name=f"{DOMAIN} rebuild {sub_id}",
         )
 
+    async def async_recover_archives(self) -> None:
+        """Run the upgrade recovery once per source, before routine archive pruning."""
+        for sub_id in self.entry.subentries:  # type: ignore[attr-defined]
+            if not self.active:
+                return
+            if sub_id in self.archive_recovered or self.rescans.get(sub_id, {}).get("state") in ("queued", "running"):
+                continue
+            self.rescans[sub_id] = {"state": "queued"}
+            await self._async_rescan(sub_id)
+
     async def _async_rescan(self, sub_id: str) -> None:
         """Publish status while rebuilding without blocking the WebSocket request."""
         async with self.rebuild_lock:
@@ -370,12 +413,18 @@ class ConciergePanel:
             self.rescans[sub_id] = {"state": "running"}
             try:
                 summary = await self.coordinator.async_rebuild_service(sub_id)
+                if self.entry.subentries[sub_id].data.get(CONF_SERVICE_TYPE) == "common_expenses":  # type: ignore[attr-defined]
+                    water = self.history.get(self._hot_water_id(sub_id), {})
+                    if water:
+                        summary["missing_hot_water"] = len(set(self.history.get(sub_id, {})) - set(water))
                 state = "complete"
-                if not summary["email_scan_complete"] or summary["scan_errors"]:
+                if not summary["email_scan_complete"] or summary["scan_errors"] or summary.get("missing_hot_water"):
                     state = "partial"
                 elif not summary["bills_found"]:
                     state = "empty"
                 self.rescans[sub_id] = {"state": state, **summary}
+                if state in ("complete", "empty"):
+                    self.archive_recovered.add(sub_id)
                 await self.store.async_save(self._stored_history())
             except asyncio.CancelledError:
                 self.rescans[sub_id] = {"state": "cancelled"}
@@ -387,7 +436,7 @@ class ConciergePanel:
     async def async_read_document(self, filename: str) -> bytes | None:
         """Read a cached document off the Home Assistant event loop."""
         return await self.hass.async_add_executor_job(
-            read_document, self.pdf_dir, filename, set(self._service_slugs().values())
+            read_document, self.pdf_dir, filename, set(self._service_slugs().values()), self._legacy_accounts()
         )
 
     async def async_unload(self) -> None:

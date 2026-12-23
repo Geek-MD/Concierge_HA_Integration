@@ -118,7 +118,7 @@ test("charts open first and the documents tab opens an authenticated PDF", async
   tabs()[0].listeners.keydown({ key: "ArrowRight", preventDefault() {} });
   assert.equal(tabs()[1].attributes["aria-selected"], "true");
   assert.equal(charts().length, 0);
-  assert.deepEqual(root.querySelectorAll("h3").map(node => node.textContent), ["Agua"]);
+  assert.deepEqual(root.querySelectorAll("h3").map(node => node.textContent), ["Agua", "Gas Cocina"]);
   const button = root.find(node => node.className === "pdf-button")[0];
   assert.equal(button.children[0].attributes.icon, "mdi:file-pdf-box");
   await button.listeners.click();
@@ -250,4 +250,26 @@ test("polling recovery status preserves an unfinished settings edit", async () =
   assert.equal(panel.shadowRoot.querySelectorAll("input")[1], inputs[1]);
   assert.equal(inputs[1].value, "00045");
   assert.equal(panel._settingsDraft.customers.water, "00045");
+});
+
+
+test("hot-water gaps are explained without replacing missing values with zero", () => {
+  const { panel } = fixture();
+  const months = amounts => amounts.map((amount, index) => ({ month: `2026-${String(10 + index).padStart(2, "0")}`, amount }));
+  panel._data = { services: [
+    { id: "gc", name: "Common Expenses", service_type: "common_expenses", months: months([150, 150, 150]), entities: [], documents: [] },
+    { id: "gc:hot_water", parent_id: "gc", name: "Hot Water", service_type: "hot_water", months: months([null, 30, null]), entities: [], documents: [] },
+  ] };
+  panel._render();
+  assert.equal(panel.shadowRoot.querySelectorAll("p").some(node => node.textContent.includes("2 meses con gastos comunes")), true);
+  assert.equal(panel._data.services[1].months[0].amount, null);
+  assert.equal(panel.shadowRoot.find(node => node.className === "bar missing").length, 2);
+});
+
+test("gas stays visible in documents even while its archive is being verified", () => {
+  const { panel } = fixture();
+  panel._data.services.push({ id: "gc:hot_water", parent_id: "gc", name: "Hot Water", service_type: "hot_water", documents: [], entities: [], months: [] });
+  panel._selectTab("documents");
+  assert.deepEqual(panel.shadowRoot.querySelectorAll("h3").map(node => node.textContent), ["Agua", "Gas Cocina"]);
+  assert.equal(panel.shadowRoot.querySelectorAll("p").some(node => node.textContent.includes("Reescanéalo en Configuración")), true);
 });

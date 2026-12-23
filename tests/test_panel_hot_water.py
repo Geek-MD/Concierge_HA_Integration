@@ -163,3 +163,28 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
         })
         await self.panel.async_load_history()
         self.assertEqual(self.panel.history["gc"]["2026-10-01"]["amount"], 150)
+
+    async def test_all_readable_common_expenses_months_recover_their_hot_water_breakdown(self):
+        self.data["historical_bills"] = [
+            {"attributes": {"emission_date": f"2026-{month:02}-01", "gc_total": 150,
+                            "total_amount": 150, "subtotal": 100, "fixed_charge": 20}}
+            for month in range(1, 11)
+        ]
+        self.panel._updated()
+        self.assertEqual(len(self.panel.history["gc"]), 10)
+        self.assertEqual(len(self.panel.history["gc:hot_water"]), 10)
+        self.assertEqual(self.panel.history["gc"]["2026-03-01"]["amount"], 150)
+        self.assertEqual(self.panel.history["gc:hot_water"]["2026-03-01"]["amount"], 30)
+        self.assertEqual(self.panel.history["gc"]["2026-03-01"]["hot_water_amount"], 30)
+        # The paired breakdown can be rebuilt from storage without another OCR pass.
+        stored = self.panel._stored_history()
+        stored["bills"].pop("gc:hot_water")
+        self.panel.store.async_load = AsyncMock(return_value=stored)
+        await self.panel.async_load_history()
+        self.assertEqual(len(self.panel.history["gc:hot_water"]), 10)
+
+    async def test_an_unreadable_breakdown_does_not_become_a_zero_bar(self):
+        self.data["historical_bills"] = [{"attributes": {"emission_date": "2026-09-01", "gc_total": 150}}]
+        self.panel._updated()
+        self.assertIn("2026-09-01", self.panel.history["gc"])
+        self.assertNotIn("2026-09-01", self.panel.history["gc:hot_water"])

@@ -382,6 +382,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _initial_mail_work() -> None:
         """Refresh bills and discover services without blocking startup."""
+        await panel.async_recover_archives()
         await coordinator.async_request_refresh()
         await _async_discover_services(hass, entry)
 

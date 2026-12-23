@@ -77,3 +77,73 @@ class PanelDocumentsTests(unittest.TestCase):
             groups = documents.list_documents(directory, {"water", "hot_water"})
             self.assertEqual(len(groups["water"]), 12)
             self.assertEqual(len(groups["hot_water"]), 1)
+
+    def test_verified_legacy_gas_receipt_remains_visible_and_readable_after_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            name = "gas_2026-09_42.pdf"
+            (directory / name).write_bytes(_PDF)
+            target = "gas_account_3030313233"
+            accounts = {"gas": (target, "001-23")}
+            self.assertEqual(documents.list_documents(directory, {target}, accounts), {})
+            documents.remember_document_customer(directory, name, "00123")
+            groups = documents.list_documents(directory, {target}, accounts)
+            self.assertEqual(len(groups[target]), 1)
+            self.assertEqual(documents.read_document(directory, name, {target}, accounts), _PDF)
+            foreign = {"gas": (target, "999")}
+            self.assertEqual(documents.list_documents(directory, {target}, foreign), {})
+            self.assertIsNone(documents.read_document(directory, name, {target}, foreign))
+
+    def test_replaced_pdf_invalidates_previously_verified_customer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            name = "gas_2026-09_42.pdf"
+            (directory / name).write_bytes(_PDF)
+            documents.remember_document_customer(directory, name, "00123")
+            (directory / name).write_bytes(_PDF + b"different bill")
+            accounts = {"gas": ("gas_account_test", "00123")}
+            self.assertEqual(documents.list_documents(directory, {"gas_account_test"}, accounts), {})
+            self.assertIsNone(documents.read_document(directory, name, {"gas_account_test"}, accounts))
+
+    def test_migrated_copy_and_verified_original_are_listed_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original = "gas_2026-09_42.pdf"
+            target = "gas_account_3030313233"
+            copy = f"{target}_2026-09_42.pdf"
+            (directory / original).write_bytes(_PDF)
+            (directory / copy).write_bytes(_PDF)
+            documents.remember_document_customer(directory, original, "00123")
+            groups = documents.list_documents(directory, {target}, {"gas": (target, "00123")})
+            self.assertEqual(len(groups[target]), 1)
+            self.assertTrue(groups[target][0]["path"].endswith(copy))
+
+    def test_ownership_symlink_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            name = "gas_2026-09_42.pdf"
+            (directory / name).write_bytes(_PDF)
+            documents.remember_document_customer(directory, name, "00123")
+            sidecar = directory / f"{name}.customer.json"
+            other = directory / "other.json"
+            other.write_bytes(sidecar.read_bytes())
+            sidecar.unlink()
+            sidecar.symlink_to(other)
+            accounts = {"gas": ("gas_account_test", "00123")}
+            self.assertEqual(documents.list_documents(directory, {"gas_account_test"}, accounts), {})
+
+    def test_different_receipts_with_same_filename_are_preserved_and_repeats_reused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            source = directory / "download.tmp"
+            name = "gas_2026-10.pdf"
+            source.write_bytes(b"%PDF-first")
+            first = documents.preserve_document(source, directory, name)
+            source.write_bytes(b"%PDF-second")
+            second = documents.preserve_document(source, directory, name)
+            self.assertNotEqual(first, second)
+            self.assertEqual(Path(first).read_bytes(), b"%PDF-first")
+            self.assertEqual(Path(second).read_bytes(), b"%PDF-second")
+            self.assertEqual(documents.preserve_document(source, directory, name), second)
+            self.assertEqual(len(documents.list_documents(directory, {"gas"})["gas"]), 2)
+            self.assertEqual(documents.read_document(directory, Path(second).name, {"gas"}), b"%PDF-second")

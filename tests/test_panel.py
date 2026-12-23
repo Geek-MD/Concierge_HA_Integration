@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 
 from test_cost_history import _MODULE as history_module
 from test_billing import _MODULE as billing_module
+from test_addon_structured_extraction import diagnostics
 
 _ROOT = Path(__file__).parents[1] / "custom_components/concierge_ha_integration"
 
@@ -22,6 +23,7 @@ def panel_namespace():
     tree = ast.parse((_ROOT / "panel.py").read_text())
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
     namespace = {
+        "recover_hot_water_amount": diagnostics.recover_hot_water_amount,
         "matches_customer_number": billing_module.matches_customer_number,
         "normalize_customer_number": billing_module.normalize_customer_number,
         "customer_document_slug": billing_module.customer_document_slug,
@@ -81,6 +83,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             "window_months": 24, "pdfs_per_service": 12,
             "bills": self.panel.history, "backfilled": [], "customer_numbers": {},
             "common_expenses_split": True, "common_expenses_include_hot_water": True,
+            "archive_recovery_version": 1, "archive_recovered": [],
         })
         await self.panel.async_visibility()
         self.ns["panel_custom"].async_register_panel.assert_not_awaited()
@@ -189,6 +192,7 @@ class PanelStartupTests(unittest.IsolatedAsyncioTestCase):
         release_refresh = asyncio.Event()
 
         async def refresh():
+            panel.async_recover_archives.assert_awaited_once()
             refresh_started.set()
             await release_refresh.wait()
 
@@ -197,7 +201,7 @@ class PanelStartupTests(unittest.IsolatedAsyncioTestCase):
             async_request_refresh=Mock(side_effect=refresh),
         )
         panel = SimpleNamespace(
-            backfilled=backfilled, async_load_history=AsyncMock(), async_setup=AsyncMock(),
+            backfilled=backfilled, async_load_history=AsyncMock(), async_setup=AsyncMock(), async_recover_archives=AsyncMock(),
         )
         namespace = {
             "DOMAIN": "concierge", "_PENDING_DISCOVERIES_KEY": "discoveries",
