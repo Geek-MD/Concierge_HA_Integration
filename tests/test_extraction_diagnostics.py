@@ -26,6 +26,7 @@ from extraction_diagnostics import (  # noqa: E402
     missing_required_ocr_fields,
     reconcile_common_expenses_amounts,
     recover_hot_water_amount,
+    recover_fixed_charge_amount,
     set_common_expenses_diagnostics,
     should_attempt_addon,
 )
@@ -214,3 +215,42 @@ class HotWaterRecoveryTests(unittest.TestCase):
     def test_explicit_zero_and_credit_override_an_estimated_charge(self):
         self.assertEqual(recover_hot_water_amount({"hot_water_amount": 0, "subtotal_consumo": 30}), 0)
         self.assertEqual(recover_hot_water_amount({"hot_water_amount": -10}), -10)
+
+
+class FixedChargeRecoveryTests(unittest.TestCase):
+    def test_independent_printed_components_recover_the_fixed_charge(self):
+        attrs = {"total_amount": 190475, "subtotal": 141527, "hot_water_amount": 32812}
+        self.assertEqual(recover_fixed_charge_amount(attrs), 16136)
+        reconcile_common_expenses_amounts(attrs)
+        self.assertEqual(attrs["fixed_charge"], 16136)
+        self.assertEqual(attrs["cargo_fijo"], 16136)
+        self.assertEqual(attrs["gc_total"], 190475)
+
+    def test_zero_requires_a_complete_equation_or_explicit_charge(self):
+        attrs = {"total_amount": 130, "subtotal": 100, "hot_water_amount": 30}
+        self.assertEqual(recover_fixed_charge_amount(attrs), 0)
+        self.assertIsNone(recover_fixed_charge_amount({"total_amount": 130, "subtotal": 100}))
+        self.assertEqual(recover_fixed_charge_amount({"subtotal_recargos": 0}), 0)
+
+    def test_water_previously_derived_from_total_cannot_force_a_false_zero(self):
+        attrs = {"total_amount": 150, "subtotal": 100, "hot_water_amount": 50, "subtotal_consumo": 50,
+                 "_confidence": {"hot_water_amount": 60, "subtotal_consumo": 60}}
+        self.assertIsNone(recover_fixed_charge_amount(attrs))
+        reconcile_common_expenses_amounts(attrs)
+        self.assertIsNone(attrs.get("fixed_charge"))
+        self.assertIn("fixed_charge", missing_required_ocr_fields(attrs, hot_water_only=False))
+
+    def test_independent_meter_data_can_recover_charge_despite_a_derived_water_amount(self):
+        attrs = {"total_amount": 150, "subtotal": 100, "hot_water_amount": 50,
+                 "hot_water_consumption": 3, "hot_water_cost_per_m3": 10,
+                 "_confidence": {"hot_water_amount": 60}}
+        self.assertEqual(recover_fixed_charge_amount(attrs), 20)
+        reconcile_common_expenses_amounts(attrs, confidence=attrs["_confidence"])
+        self.assertEqual(attrs["hot_water_amount"], 30)
+        self.assertEqual(attrs["fixed_charge"], 20)
+        self.assertEqual(attrs["gc_total"], 150)
+
+    def test_explicit_confidence_argument_also_prevents_circular_zero_derivation(self):
+        attrs = {"total_amount": 150, "subtotal": 100, "hot_water_amount": 50}
+        reconcile_common_expenses_amounts(attrs, confidence={"hot_water_amount": 60})
+        self.assertIsNone(attrs.get("fixed_charge"))

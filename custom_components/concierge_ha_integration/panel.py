@@ -250,15 +250,20 @@ class ConciergePanel:
     async def async_visibility(self) -> None:
         """Register or remove the panel according to the helper state."""
         async with self.lock:
-            frontend.async_remove_panel(self.hass, PANEL_PATH)
-            if self.active and self.hass.states.is_state(VISIBILITY_ENTITY, "on"):
+            registered = frontend.async_panel_exists(self.hass, PANEL_PATH)
+            visible = self.active and self.hass.states.is_state(VISIBILITY_ENTITY, "on")
+            if not visible:
+                if registered:
+                    frontend.async_remove_panel(self.hass, PANEL_PATH)
+                return
+            if not registered:
                 await panel_custom.async_register_panel(
                     self.hass,
                     frontend_url_path=PANEL_PATH,
                     webcomponent_name="concierge-panel",
                     sidebar_title="Concierge",
                     sidebar_icon="mdi:receipt-text",
-                    module_url=f"{MODULE_URL}?v=2.3.1",
+                    module_url=f"{MODULE_URL}?v=2.3.2",
                 )
 
     def _service_slugs(self) -> dict[str, str]:

@@ -3608,7 +3608,10 @@ def _extract_common_expenses_from_addon_structured_json(
             confidence["hot_water_amount"] = CONF_SCORE_OCR
 
     cargo_fijo_raw = _addon_structured_field(
-        sections, "tabla_gastos_por_unidad", "cargo_fijo"
+        sections, "tabla_gastos_por_unidad", "cargo_fijo", "fixed_charge"
+    )
+    cargo_fijo_raw = cargo_fijo_raw or _addon_structured_row_field(
+        sections, "tabla_gastos_por_unidad", ("cargo", "fijo"), ("monto", "valor", "total")
     )
     if cargo_fijo_raw:
         attrs["cargo_fijo"] = _parse_amount_to_int(cargo_fijo_raw)

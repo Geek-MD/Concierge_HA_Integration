@@ -2082,6 +2082,19 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 service_data.get(CONF_CUSTOMER_NUMBER),
             )
             prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
+            if (
+                result.get("last_updated") is None
+                and previous is not None
+                and previous.get("last_updated") is not None
+                and matches_customer_number(
+                    service_data.get(CONF_CUSTOMER_NUMBER), previous.get("attributes", {}).get("customer_number")
+                )
+            ):
+                retained = dict(previous)
+                if "historical_bills" in result:
+                    retained["historical_bills"] = result["historical_bills"]
+                _LOGGER.info("Concierge Services [%s]: keeping last verified bill because this scan found no dated replacement", service_data.get(CONF_SERVICE_NAME, subentry_id))
+                return retained
             return result
 
     def _find_latest_email_for_service(
@@ -2132,6 +2145,9 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             latest_date = None
             latest_attributes: dict[str, Any] = {}
             matched_email = False
+            service_matches = 0
+            other_customers = 0
+            unreadable_customers = 0
             pdf_path: str | None = None
 
             expected_customer = service_data.get(CONF_CUSTOMER_NUMBER)
@@ -2181,6 +2197,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
                     if match_strategy:
+                        service_matches += 1
                         fingerprint = msg.get("Message-ID") or email_id.decode(
                             errors="replace"
                         )
@@ -2263,6 +2280,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         pdf_path = None
                         body_customer = latest_attributes.get("customer_number")
                         if body_customer and not matches_customer_number(expected_customer, body_customer):
+                            other_customers += 1
                             continue
                         # Filtered candidates must never reuse or overwrite accepted PDFs.
                         with TemporaryDirectory() as download_dir:
@@ -2444,6 +2462,11 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                             json_dir=self._json_dir,
                                         )
                                     latest_attributes.update(pdf_attrs)
+                                    if service_type == SERVICE_TYPE_COMMON_EXPENSES:
+                                        reconcile_common_expenses_amounts(
+                                            latest_attributes, confidence=latest_attributes.setdefault("_confidence", {}),
+                                            derived_score=CONF_SCORE_DERIVED, override_score=CONF_SCORE_OVERRIDE,
+                                        )
                                     if use_addon:
                                         missing_fields = missing_required_ocr_fields(
                                             latest_attributes,
@@ -2497,8 +2520,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                         service_name,
                                     )
                             except Exception as pdf_err:
-                                if full_scan:
-                                    scan_errors += 1
+                                scan_errors += 1
                                 if service_type == SERVICE_TYPE_COMMON_EXPENSES:
                                     set_common_expenses_diagnostics(
                                         latest_attributes,
@@ -2510,6 +2532,10 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                     service_id, pdf_err,
                                 )
                             if not matches_customer_number(expected_customer, latest_attributes.get("customer_number")):
+                                if latest_attributes.get("customer_number"):
+                                    other_customers += 1
+                                else:
+                                    unreadable_customers += 1
                                 _LOGGER.debug("Concierge Services [%s]: ignoring bill with a different or missing customer number", service_name)
                                 continue
                             if pdf_path and Path(pdf_path).parent != Path(self._pdf_dir):
@@ -2632,10 +2658,13 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             if not matched_email:
                 _LOGGER.warning(
-                    "No matching email found for service '%s' (id: %s) in the last %d emails",
+                    "No bill accepted for service '%s' (id: %s) from %d INBOX emails: "
+                    "%d service matches, %d other-customer bills, %d unreadable-customer bills, "
+                    "%d processing errors (customer filter enabled: %s)",
                     service_data.get(CONF_SERVICE_NAME, ""),
                     service_data.get(CONF_SERVICE_ID, ""),
-                    len(email_ids),
+                    len(email_ids), service_matches, other_customers, unreadable_customers,
+                    scan_errors, bool(expected_customer),
                 )
 
             return result

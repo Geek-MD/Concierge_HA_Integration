@@ -22,6 +22,11 @@ def panel_namespace():
     """Load actual panel classes without requiring a running HA installation."""
     tree = ast.parse((_ROOT / "panel.py").read_text())
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    registered_panels = set()
+
+    async def register_panel(hass, **kwargs):
+        registered_panels.add(kwargs["frontend_url_path"])
+
     namespace = {
         "recover_hot_water_amount": diagnostics.recover_hot_water_amount,
         "matches_customer_number": billing_module.matches_customer_number,
@@ -49,7 +54,11 @@ def panel_namespace():
         "dt_util": SimpleNamespace(now=lambda: SimpleNamespace(date=lambda: date(2026, 10, 26))),
         "parse_bill_date": lambda value: date.fromisoformat(value) if value else None,
         "record_bill": history_module.record_bill,
-        "frontend": Mock(), "panel_custom": SimpleNamespace(async_register_panel=AsyncMock()),
+        "frontend": SimpleNamespace(
+            async_panel_exists=Mock(side_effect=lambda hass, path: path in registered_panels),
+            async_remove_panel=Mock(side_effect=lambda hass, path: registered_panels.discard(path)),
+        ),
+        "panel_custom": SimpleNamespace(async_register_panel=AsyncMock(side_effect=register_panel)),
     }
     exec("from __future__ import annotations\n" + ast.unparse(ast.Module(body=classes, type_ignores=[])), namespace)
     return namespace
@@ -73,7 +82,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.hass.states.is_state.return_value = False
         await self.panel.async_visibility()
         self.assertEqual(register.await_count, 1)
-        self.assertEqual(self.ns["frontend"].async_remove_panel.call_count, 2)
+        self.assertEqual(self.ns["frontend"].async_remove_panel.call_count, 1)
+
+    async def test_repeated_visibility_updates_do_not_remove_or_reregister_a_visible_panel(self):
+        await self.panel.async_visibility()
+        await self.panel.async_visibility()
+        self.ns["panel_custom"].async_register_panel.assert_awaited_once()
+        self.ns["frontend"].async_remove_panel.assert_not_called()
+
+    async def test_hiding_an_unregistered_panel_does_not_request_removal(self):
+        self.hass.states.is_state.return_value = False
+        await self.panel.async_visibility()
+        self.ns["frontend"].async_remove_panel.assert_not_called()
+        self.ns["panel_custom"].async_register_panel.assert_not_awaited()
 
     async def test_unload_flushes_history_and_prevents_reregistration(self):
         self.panel.store.async_save = AsyncMock()

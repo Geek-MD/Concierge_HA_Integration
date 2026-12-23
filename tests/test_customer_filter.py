@@ -35,7 +35,7 @@ class CustomerFilterTests(unittest.TestCase):
         self.assertNotEqual(slug, billing.customer_document_slug("water", "12345"))
         self.assertEqual(billing.customer_document_slug("water", None), "water")
 
-    def _scan(self, bills, *, collect_history=False, pdf_customers=None, full_scan=False, cached=False):
+    def _scan(self, bills, *, collect_history=False, pdf_customers=None, full_scan=False, cached=False, match_service=True):
         """Run the real mail scanning method with only external boundaries stubbed."""
         tree = ast.parse((_ROOT / "sensor.py").read_text())
         owner_class = next(node for node in tree.body if getattr(node, "name", "") == "ConciergeServicesCoordinator")
@@ -58,6 +58,7 @@ class CustomerFilterTests(unittest.TestCase):
             "extract_attributes_from_email_body": lambda subject, body, kind: json.loads(body),
             "dt_util": SimpleNamespace(DEFAULT_TIME_ZONE=timezone.utc, now=lambda: SimpleNamespace(date=lambda: date(2026, 10, 26))),
         }
+        self.last_log = namespace["_LOGGER"]
         exec((_ROOT / "const.py").read_text(), namespace)
         exec("from __future__ import annotations\n" + source, namespace)
         imap = Mock()
@@ -87,7 +88,7 @@ class CustomerFilterTests(unittest.TestCase):
             owner = SimpleNamespace(
                 _decode_mime_words=lambda value: value,
                 _get_email_body=lambda msg: msg.get_payload(),
-                _matches_service=lambda *args: "test", _cached_data_is_complete=lambda data: True,
+                _matches_service=lambda *args: "test" if match_service else None, _cached_data_is_complete=lambda data: True,
                 _pdf_dir=archive, _json_dir=archive, _cfg={},
                 _addon_available=False, _force_addon_attempt=False,
                 _recompute_water_derived_attrs=lambda attrs: None,
@@ -134,6 +135,20 @@ class CustomerFilterTests(unittest.TestCase):
         self.assertEqual(result["attributes"]["total_amount"], 100)
         self.assertEqual(list(files.values()), [b"%PDF-0"])
         self.assertEqual(Path(result["attributes"]["pdf_path"]).name, next(iter(files)))
+
+    def test_missing_bill_warning_distinguishes_foreign_and_unreadable_customer_numbers(self):
+        self._scan([
+            {"customer_number": "999", "emission_date": "2026-10-01"},
+            {"emission_date": "2026-10-01"},
+        ])
+        warning = self.last_log.warning.call_args.args
+        self.assertIn("No bill accepted", warning[0])
+        self.assertEqual(warning[3:8], (2, 2, 1, 1, 0))
+        self.assertTrue(warning[8])
+
+    def test_missing_bill_warning_identifies_absence_of_service_matches(self):
+        self._scan([{}, {}], match_service=False)
+        self.assertEqual(self.last_log.warning.call_args.args[3:8], (2, 0, 0, 0, 0))
 
     def test_receipts_without_folios_do_not_overwrite_each_other(self):
         result, _, files = self._scan([

@@ -92,6 +92,38 @@ def recover_hot_water_amount(attrs: dict[str, Any]) -> float | int | None:
             return remainder
     return None
 
+
+def recover_fixed_charge_amount(attrs: dict[str, Any]) -> float | int | None:
+    """Use explicit charges or independently read bill components, never an assumed zero."""
+    for key in ("fixed_charge", "cargo_fijo", "subtotal_recargos"):
+        value = _number(attrs, key)
+        if value is not None:
+            return value
+    scores = attrs.get("_confidence", {})
+    if _number(attrs, "other_charges") not in (None, 0) or scores.get("total_amount", 85) <= 60:
+        return None
+    total = _number(attrs, "total_amount")
+    subtotal = _number(attrs, "subtotal_departamento")
+    if subtotal is None:
+        subtotal = _number(attrs, "subtotal")
+    water = None
+    for key in ("hot_water_amount", "subtotal_consumo"):
+        if scores.get(key, 85) > 60 and _number(attrs, key) is not None:
+            water = _number(attrs, key)
+            break
+    if water is None:
+        consumption = _number(attrs, "hot_water_consumption")
+        price = _number(attrs, "hot_water_cost_per_m3")
+        if consumption is not None and price is not None and consumption >= 0 and price >= 0:
+            product = consumption * price
+            if product == product and product != float("inf"):
+                water = round(product)
+    if total is not None and subtotal is not None and water is not None:
+        remainder = total - subtotal - water
+        if remainder >= 0:
+            return remainder
+    return None
+
 def reconcile_common_expenses_amounts(
     attrs: dict[str, Any],
     *,
@@ -100,7 +132,7 @@ def reconcile_common_expenses_amounts(
     override_score: float = 100.0,
 ) -> None:
     """Reconcile OCR amounts using the arithmetic printed on the bill."""
-    scores = confidence if confidence is not None else {}
+    scores = confidence if confidence is not None else attrs.get("_confidence", {})
 
     def overridden(key: str) -> bool:
         return scores.get(key, 0) >= override_score
@@ -152,6 +184,11 @@ def reconcile_common_expenses_amounts(
 
     fixed_charge = _number(attrs, "fixed_charge")
     cargo_fijo = _number(attrs, "cargo_fijo")
+    if fixed_charge is None and cargo_fijo is None:
+        recovered = recover_fixed_charge_amount({**attrs, "_confidence": scores})
+        if recovered is not None:
+            set_derived("fixed_charge", recovered)
+            fixed_charge = _number(attrs, "fixed_charge")
     if fixed_charge is not None:
         set_derived("cargo_fijo", fixed_charge)
         cargo_fijo = _number(attrs, "cargo_fijo")
@@ -163,7 +200,19 @@ def reconcile_common_expenses_amounts(
     subtotal = _number(attrs, "subtotal")
     charge = fixed_charge if fixed_charge is not None else cargo_fijo
     hot_water = recover_hot_water_amount(attrs)
-    if hot_water is not None and _number(attrs, "hot_water_amount") is None:
+    if scores.get("hot_water_amount", override_score) <= derived_score:
+        consumption = _number(attrs, "hot_water_consumption")
+        price = _number(attrs, "hot_water_cost_per_m3")
+        if consumption is not None and price is not None and consumption >= 0 and price >= 0:
+            product = consumption * price
+            if product == product and product != float("inf"):
+                hot_water = round(product)
+                if scores.get("subtotal_consumo", override_score) <= derived_score:
+                    set_derived("subtotal_consumo", hot_water)
+    if hot_water is not None and (
+        _number(attrs, "hot_water_amount") is None
+        or scores.get("hot_water_amount", override_score) <= derived_score
+    ):
         set_derived("hot_water_amount", hot_water)
     if total_amount is not None:
         set_derived("gc_total", total_amount)

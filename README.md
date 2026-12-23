@@ -20,7 +20,7 @@
 
 **Concierge HA Integration** is a custom integration for [Home Assistant](https://www.home-assistant.io) that allows you to manage utility bills (electricity, water, gas, etc.) received by email. The integration automatically detects services, extracts information from emails, and creates devices and sensors for each service with billing data.
 
-Version **2.3.1** repairs legacy receipt visibility after customer filtering, automatically recovers saved service archives on upgrade, and restores hot-water history from readable common-expenses breakdowns.
+Version **2.3.2** fixes redundant sidebar panel removal, clarifies missing-bill warnings, preserves the last verified bill during empty scans, and improves fixed-charge extraction.
 
 > **🇨🇱 Geographic scope — Chile only**
 > 
@@ -28,7 +28,7 @@ Version **2.3.1** repairs legacy receipt visibility after customer filtering, au
 
 ---
 
-## Concierge Panel (v2.3.1)
+## Concierge Panel (v2.3.2)
 
 The integration adds **Concierge** to the Home Assistant sidebar without extra
 cards or YAML configuration:
@@ -798,7 +798,25 @@ without enabling verbose logger output.
 | `INFO` | `last_updated` sourced from the bill's issue date | `Concierge Services [Common Expenses]: last_updated sourced from bill emission date '15-04-2026'` |
 | `WARNING` | A matched bill has no recognisable issue date | `Concierge Services [Gas]: matched bill has no recognisable emission date; status remains a problem` |
 | `DEBUG` | Matching email found but no PDF attachment | `Concierge Services [Gas]: no PDF attachment found in matching email` |
-| `WARNING` | No matching email found after scanning the last 100 messages | `No matching email found for service 'Gas' (id: gas) in the last N emails` |
+| `WARNING` | No bill accepted from the scanned INBOX window | `No bill accepted for service 'Gas' (id: gas) from N INBOX emails: S service matches, O other-customer bills, U unreadable-customer bills, E processing errors (customer filter enabled: True)` |
+
+### Interpreting missing-bill and extraction warnings
+
+A no-accepted-bill warning refers to the INBOX messages actually examined. It
+distinguishes no service matches from receipts rejected for a different or
+unreadable customer number, and reports processing errors separately. It does not
+mean that every folder in the email account was searched. Use **Settings → Rescan
+this service** to inspect the complete INBOX and the saved PDF archive. A routine
+scan without a dated replacement keeps the last verified bill for the currently
+configured customer, without updating its original date.
+
+A `missing required fields: fixed_charge` warning means that the fixed-charge
+value remains unreadable after extraction. It does not mean the PDF is missing.
+The integration accepts explicit fixed-charge/surcharge fields and can recover
+this charge from independent printed components. A hot-water amount previously
+derived from the same total cannot be used to force a circular zero fixed charge.
+If the necessary components remain unavailable, the value stays unknown and the
+warning remains meaningful.
 
 ### Detection strategies (in order)
 

@@ -35,6 +35,13 @@ extractor = _load_module("attribute_extractor")
 class AddonStructuredExtractionTests(unittest.TestCase):
     """Verify extraction survives compatible add-on schema variations."""
 
+    def test_fixed_charge_can_be_read_from_human_labelled_table_row(self) -> None:
+        for value in ("$ 16.136", 0):
+            attrs = extractor.extract_attributes_from_addon_ocr_json({"sections": {
+                "tabla_gastos_por_unidad": {"Cargo Fijo": {"Monto": value}},
+            }})
+            self.assertEqual(attrs["fixed_charge"], 0 if value == 0 else 16136)
+
     def test_customer_number_accepts_common_labels_and_check_digit(self) -> None:
         for label in ("Número de cliente", "N° de cliente", "Nº cliente", "Nro. de cuenta", "Nro de cuenta", "Account number"):
             with self.subTest(label=label):
