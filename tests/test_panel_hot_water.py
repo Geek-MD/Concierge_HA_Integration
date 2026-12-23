@@ -34,12 +34,12 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
             "monthly_totals": history_module.monthly_totals,
         })
 
-    async def test_split_costs_and_renamed_entities_without_copying_receipt(self):
+    async def test_full_receipt_total_and_renamed_entities_without_copying_receipt(self):
         self.panel._updated()
         services = (await self.panel.payload())["services"]
         self.assertEqual([service["service_type"] for service in services], ["common_expenses", "hot_water"])
         common, hot_water = services
-        self.assertEqual(common["months"][-1]["amount"], 120)
+        self.assertEqual(common["months"][-1]["amount"], 150)
         self.assertEqual(hot_water["months"][-1]["amount"], 30)
         self.assertEqual([entity["entity_id"] for entity in common["entities"]], ["sensor.total_renamed"])
         self.assertEqual(hot_water["entities"], [
@@ -47,7 +47,7 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
             {"entity_id": "sensor.water_usage", "disabled": True},
         ])
         self.assertEqual(hot_water["parent_id"], "gc")
-        self.assertTrue(common["excludes_hot_water"])
+        self.assertTrue(common["includes_hot_water"])
         self.assertEqual(len(common["documents"]), 1)
         self.assertEqual(hot_water["documents"], [])
         self.assertEqual(self.data["attributes"]["gc_total"], 150)
@@ -57,7 +57,7 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel._updated()
         services = (await self.panel.payload())["services"]
         self.assertEqual(len(services), 1)
-        self.assertFalse(services[0]["excludes_hot_water"])
+        self.assertFalse(services[0]["includes_hot_water"])
         self.assertEqual(services[0]["months"][-1]["amount"], 150)
         self.assertEqual(len(services[0]["entities"]), 1)
 
@@ -76,10 +76,10 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
         self.data["attributes"].pop("hot_water_amount")
         self.panel._updated()
         services = (await self.panel.payload())["services"]
-        self.assertEqual(services[0]["months"][-1]["amount"], 120)
+        self.assertEqual(services[0]["months"][-1]["amount"], 150)
         self.assertEqual(services[1]["months"][-1]["amount"], 30)
 
-    async def test_backfill_splits_each_month_without_duplicate_polling(self):
+    async def test_backfill_preserves_full_totals_and_hot_water_without_duplicate_polling(self):
         self.data["historical_bills"] = [
             {"attributes": {"emission_date": "2026-09-01", "gc_total": 100, "hot_water_amount": 20}},
             dict(self.data),
@@ -87,7 +87,7 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel._updated()
         self.panel._updated()
         services = (await self.panel.payload())["services"]
-        self.assertEqual([month["amount"] for month in services[0]["months"][-2:]], [80, 120])
+        self.assertEqual([month["amount"] for month in services[0]["months"][-2:]], [100, 150])
         self.assertEqual([month["amount"] for month in services[1]["months"][-2:]], [20, 30])
         self.assertEqual(self.panel.backfilled, {"gc"})
 
@@ -121,3 +121,45 @@ class HotWaterPanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel._updated()
         self.assertEqual(self.panel.history, {})
         self.assertEqual(len((await self.panel.payload())["services"]), 1)
+
+    async def test_upgrade_restores_full_totals_once_without_rescanning(self):
+        self.panel.store.async_load = AsyncMock(return_value={
+            "window_months": 24, "pdfs_per_service": 12, "common_expenses_split": True,
+            "bills": {
+                "gc": {
+                    "2026-10-01": {"month": "2026-10", "amount": 120},
+                    "2026-10-15": {"month": "2026-10", "amount": 80},
+                    "2026-09-01": {"month": "2026-09", "amount": 0},
+                },
+                "gc:hot_water": {
+                    "2026-10-01": {"month": "2026-10", "amount": 30},
+                    "2026-10-15": {"month": "2026-10", "amount": 20},
+                    "2026-09-01": {"month": "2026-09", "amount": 0},
+                },
+            },
+            "backfilled": ["gc"],
+        })
+        await self.panel.async_load_history()
+        self.assertEqual(self.panel.history["gc"]["2026-10-01"]["amount"], 150)
+        self.assertEqual(self.panel.history["gc"]["2026-10-15"]["amount"], 100)
+        self.assertEqual(self.panel.history["gc"]["2026-09-01"]["amount"], 0)
+        self.assertEqual(self.panel.history["gc:hot_water"]["2026-10-01"]["amount"], 30)
+        self.assertEqual(self.panel.backfilled, {"gc"})
+        saved = self.panel._stored_history()
+        self.assertTrue(saved["common_expenses_include_hot_water"])
+        self.panel.store.async_load = AsyncMock(return_value=saved)
+        await self.panel.async_load_history()
+        self.assertEqual(self.panel.history["gc"]["2026-10-01"]["amount"], 150)
+        self.assertEqual(self.panel.history["gc"]["2026-10-15"]["amount"], 100)
+
+    async def test_upgrade_never_adds_hot_water_from_another_bill_date(self):
+        self.panel.store.async_load = AsyncMock(return_value={
+            "window_months": 24, "pdfs_per_service": 12, "common_expenses_split": True,
+            "bills": {
+                "gc": {"2026-10-01": {"month": "2026-10", "amount": 150}},
+                "gc:hot_water": {"2026-10-15": {"month": "2026-10", "amount": 30}},
+            },
+            "backfilled": ["gc"],
+        })
+        await self.panel.async_load_history()
+        self.assertEqual(self.panel.history["gc"]["2026-10-01"]["amount"], 150)

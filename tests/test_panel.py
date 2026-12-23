@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import math
+import logging
 from contextlib import nullcontext
 from tempfile import TemporaryDirectory
 from datetime import date
@@ -25,6 +26,8 @@ def panel_namespace():
         "normalize_customer_number": billing_module.normalize_customer_number,
         "customer_document_slug": billing_module.customer_document_slug,
         "normalize_service_id": lambda value: value,
+        "_LOGGER": logging.getLogger("test_panel"),
+        "CONF_ADDRESS": "address",
         "CONF_CUSTOMER_NUMBER": "customer_number", "CONF_SERVICE_ID": "service_id",
         "nullcontext": nullcontext, "TemporaryDirectory": TemporaryDirectory,
         "math": math,
@@ -77,7 +80,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel.store.async_save.assert_awaited_once_with({
             "window_months": 24, "pdfs_per_service": 12,
             "bills": self.panel.history, "backfilled": [], "customer_numbers": {},
-            "common_expenses_split": True,
+            "common_expenses_split": True, "common_expenses_include_hot_water": True,
         })
         await self.panel.async_visibility()
         self.ns["panel_custom"].async_register_panel.assert_not_awaited()

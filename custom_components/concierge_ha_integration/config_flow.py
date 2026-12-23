@@ -220,7 +220,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 errors["base"] = "unknown"
             else:
                 # Persist new settings as options (overrides data on reload)
-                return self.async_create_entry(title="", data=user_input)  # type: ignore[return-value]
+                return self.async_create_entry(title="", data={**self.config_entry.options, **user_input})  # type: ignore[return-value]
 
         options_schema = vol.Schema(
             {

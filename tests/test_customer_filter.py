@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from test_billing import _MODULE as billing
+from test_pdf_downloader import _MODULE as downloader
 from test_cost_history import _MODULE as history
 from test_panel import panel_namespace
 
@@ -33,13 +34,14 @@ class CustomerFilterTests(unittest.TestCase):
         self.assertNotEqual(slug, billing.customer_document_slug("water", "12345"))
         self.assertEqual(billing.customer_document_slug("water", None), "water")
 
-    def _scan(self, bills, *, collect_history=False, pdf_customers=None):
+    def _scan(self, bills, *, collect_history=False, pdf_customers=None, full_scan=False, cached=False):
         """Run the real mail scanning method with only external boundaries stubbed."""
         tree = ast.parse((_ROOT / "sensor.py").read_text())
         owner_class = next(node for node in tree.body if getattr(node, "name", "") == "ConciergeServicesCoordinator")
         method = next(node for node in owner_class.body if getattr(node, "name", "") == "_find_latest_email_for_service")
         source = ast.unparse(method).replace("from .cost_history import months_ending", "pass")
         namespace = {
+            "_build_filename": downloader._build_filename,
             "email": email, "imaplib": imaplib, "datetime": datetime,
             "parsedate_to_datetime": parsedate_to_datetime, "_LOGGER": Mock(),
             "normalize_service_id": lambda value: value,
@@ -56,6 +58,8 @@ class CustomerFilterTests(unittest.TestCase):
         exec((_ROOT / "const.py").read_text(), namespace)
         exec("from __future__ import annotations\n" + source, namespace)
         imap = Mock()
+        imap.select.return_value = ("OK", [b"1"])
+        self.last_imap = imap
         ids = [str(i).encode() for i in range(len(bills))]
         imap.search.return_value = ("OK", [b" ".join(ids)])
         messages = {key: f'From: gas@example.test\nSubject: gas\nMessage-ID: {key.decode()}\n\n{json.dumps(bill)}'.encode() for key, bill in zip(ids, bills)}
@@ -66,6 +70,9 @@ class CustomerFilterTests(unittest.TestCase):
         namespace["extract_attributes_from_pdf"] = pdf_extract
         namespace["should_attempt_addon"] = lambda *args, **kwargs: False
         with TemporaryDirectory() as archive:
+            if cached:
+                name = downloader._build_filename(billing.customer_document_slug("gas", "00123"), None, bills[0])
+                (Path(archive) / name).write_bytes(b"%PDF-0")
             if pdf_customers is not None:
                 def save_pdf(msg, directory, slug, *args, **kwargs):
                     # Identical names deliberately exercise overwrite isolation.
@@ -85,7 +92,7 @@ class CustomerFilterTests(unittest.TestCase):
             )
             result = namespace["_find_latest_email_for_service"](
                 owner, imap, {"service_type": "gas", "service_id": "gas", "customer_number": "00123"},
-                "gas", collect_history=collect_history,
+                "gas", collect_history=collect_history, full_scan=full_scan,
             )
             files = {file.name: file.read_bytes() for file in Path(archive).iterdir()}
         return result, download, files
@@ -124,6 +131,37 @@ class CustomerFilterTests(unittest.TestCase):
         self.assertEqual(result["attributes"]["total_amount"], 100)
         self.assertEqual(list(files.values()), [b"%PDF-0"])
         self.assertEqual(Path(result["attributes"]["pdf_path"]).name, next(iter(files)))
+
+    def test_full_rescan_reuses_saved_pdf_without_downloading(self):
+        result, download, files = self._scan([
+            {"customer_number": "00123", "emission_date": "2026-10-01", "billing_period_start": "2026-10-01", "total_amount": 100},
+        ], collect_history=True, pdf_customers=["00123"], full_scan=True, cached=True)
+        download.assert_not_called()
+        self.assertEqual(result["attributes"]["total_amount"], 100)
+        self.assertEqual(len(files), 1)
+        self.assertTrue(result["scan_completed"])
+        self.last_imap.search.assert_called_once_with(None, "ALL")
+
+    def test_full_rescan_downloads_pdf_only_when_absent(self):
+        result, download, files = self._scan([
+            {"customer_number": "00123", "emission_date": "2026-10-01", "billing_period_start": "2026-10-01", "total_amount": 100},
+        ], collect_history=True, pdf_customers=["00123"], full_scan=True)
+        download.assert_called_once()
+        self.assertEqual(result["attributes"]["total_amount"], 100)
+        self.assertEqual(len(files), 1)
+
+    def test_full_rescan_reads_older_messages_and_uses_bill_date_for_live_values(self):
+        bills = [
+            {"customer_number": "00123", "emission_date": "2026-10-01", "total_amount": 100},
+            *[{"customer_number": "999", "emission_date": "2026-10-01"} for _ in range(101)],
+            {"customer_number": "00123", "emission_date": "2026-09-01", "total_amount": 90},
+        ]
+        result, _, _ = self._scan(bills, collect_history=True, full_scan=True)
+        self.assertEqual(self.last_imap.fetch.call_count, 103)
+        self.last_imap.search.assert_called_once_with(None, "ALL")
+        self.assertEqual(result["attributes"]["total_amount"], 100)
+        self.assertEqual(result["email_fingerprint"], "0")
+        self.assertEqual(len(result["historical_bills"]), 2)
 
 
 class AccountHistoryTests(unittest.IsolatedAsyncioTestCase):
