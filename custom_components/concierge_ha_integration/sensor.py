@@ -8,10 +8,12 @@ import hashlib
 import imaplib
 import json
 import logging
+import math
 from pathlib import Path
 import re
 import shutil
 from tempfile import TemporaryDirectory
+from threading import RLock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -100,8 +102,8 @@ from .extraction_diagnostics import (
     set_common_expenses_diagnostics,
     should_attempt_addon,
 )
-from .panel_documents import prune_service_documents
-from .pdf_downloader import download_pdf_from_email
+from .panel_documents import list_documents, prune_service_documents
+from .pdf_downloader import _build_filename, download_pdf_from_email
 from .service_detector import (
     SERVICE_PATTERNS,
     classify_service_type,
@@ -440,6 +442,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=DOMAIN,
             update_interval=SCAN_INTERVAL,
         )
+        self._mail_scan_lock = RLock()
         self.config_entry = config_entry
         self._store: Store[dict[str, Any]] = Store(
             hass, _STORAGE_VERSION, f"{_STORAGE_KEY_PREFIX}.{config_entry.entry_id}"
@@ -1785,6 +1788,161 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             f"force_refresh completado para {service_name} ({subentry_id})",
         )
 
+    async def async_rebuild_service(self, subentry_id: str) -> dict[str, Any]:
+        """Re-extract a service's archived PDFs and complete inbox in the executor."""
+        await self._async_manage_addon_notification(force=True)
+        result = await self.hass.async_add_executor_job(self._rebuild_service_data, subentry_id)
+        bills = result.get("historical_bills", [])
+        current = dict(self.data or {"connection_status": "OK", "services": {}})
+        services = dict(current.get("services", {}))
+        previous = services.get(subentry_id, {})
+        # Keep live sensor values when recovery only finds older bills.
+        if (
+            result.get("last_updated") is not None
+            and (previous.get("last_updated") is None
+                 or result["last_updated"] >= previous["last_updated"])
+        ):
+            updated = dict(result)
+            if result["last_updated"] == previous.get("last_updated"):
+                merge_missing_extracted_attributes(
+                    updated["attributes"], previous.get("attributes", {}),
+                )
+        else:
+            updated = dict(previous)
+        if bills or result["email_scan_complete"]:
+            updated["historical_bills"] = bills
+        services[subentry_id] = updated
+        current["services"] = services
+        self.async_set_updated_data(current)
+        await self._async_save_data(current)
+        return {
+            "bills_found": len({bill["last_updated"].date().isoformat() for bill in bills}),
+            "archive_pdfs": result["archive_pdfs"],
+            "email_scan_complete": result["email_scan_complete"],
+            "scan_errors": result["scan_errors"],
+        }
+
+    def _extract_archived_bill(
+        self, path: str, service_type: str,
+    ) -> dict[str, Any]:
+        """Use the same OCR sources and derived values as incoming receipts."""
+        attrs: dict[str, Any] = {}
+        if service_type in (SERVICE_TYPE_COMMON_EXPENSES, SERVICE_TYPE_HOT_WATER):
+            scheduled = self._addon_scheduled_outputs
+            template_id = (
+                ADDON_COMMON_EXPENSES_TEMPLATE_ID
+                if scheduled is None or ADDON_COMMON_EXPENSES_TEMPLATE_ID in scheduled else None
+            )
+            payload = self._sync_ocr_pdf_via_addon(
+                path, self._addon_api_url,
+                template_id=template_id,
+                api_token=self._addon_api_token,
+            ) if self._addon_available is not False else None
+            if payload:
+                attrs = extract_attributes_from_addon_ocr_json(payload, pdf_path=path, json_dir=self._json_dir)
+                if template_id and (common_expenses_needs_fallback(attrs) or not attrs.get("customer_number")):
+                    raw = self._sync_ocr_pdf_via_addon(path, self._addon_api_url, api_token=self._addon_api_token)
+                    if raw:
+                        merge_missing_extracted_attributes(attrs, extract_attributes_from_addon_ocr_json(
+                            raw, pdf_path=path, json_dir=self._json_dir,
+                        ))
+        if not attrs or common_expenses_needs_fallback(attrs) or not attrs.get("customer_number"):
+            fallback = extract_attributes_from_pdf(
+                path, service_type, str(self._cfg.get(CONF_OCRSPACE_API_KEY, "")),
+                json_dir=self._json_dir,
+            )
+            merge_missing_extracted_attributes(attrs, fallback)
+        if service_type == SERVICE_TYPE_COMMON_EXPENSES:
+            self._recompute_gc_derived_attrs(attrs)
+        elif service_type == SERVICE_TYPE_WATER:
+            self._recompute_water_derived_attrs(attrs)
+        return attrs
+
+    def _rebuild_service_data(self, subentry_id: str) -> dict[str, Any]:
+        """Read local files before any pruning, then force-read every inbox message."""
+        assert self.config_entry is not None
+        subentry = self.config_entry.subentries.get(subentry_id)  # type: ignore[attr-defined]
+        if subentry is None:
+            raise ValueError("Unknown service")
+        service_data = dict(subentry.data)
+        service_type = service_data.get(CONF_SERVICE_TYPE, SERVICE_TYPE_UNKNOWN)
+        expected = service_data.get(CONF_CUSTOMER_NUMBER)
+        base_slug = normalize_service_id(service_data.get(CONF_SERVICE_ID, subentry_id))
+        slug = customer_document_slug(base_slug, expected)
+        bills: list[dict[str, Any]] = []
+        errors = 0
+        archived = 0
+        by_folio: dict[str, str] = {}
+        mail: dict[str, Any] = {}
+        with self._mail_scan_lock:
+            documents = list_documents(Path(self._pdf_dir), {base_slug, slug})
+            for document_slug, documents_for_service in documents.items():
+                for document in documents_for_service:
+                    archived += 1
+                    path = str(Path(self._pdf_dir) / urllib.parse.unquote(document["path"].rsplit("/", 1)[-1]))
+                    try:
+                        attrs = self._extract_archived_bill(path, service_type)
+                        # Account-scoped files were verified before being archived.
+                        if document_slug == slug and expected and not attrs.get("customer_number"):
+                            attrs["customer_number"] = expected
+                        if not matches_customer_number(expected, attrs.get("customer_number")):
+                            continue
+                        issued, _ = resolve_bill_date(attrs, allow_period_end=service_type == SERVICE_TYPE_GAS)
+                        if issued is None and service_type == SERVICE_TYPE_COMMON_EXPENSES:
+                            issued = parse_bill_date(Path(path).name)
+                        if issued is None:
+                            errors += 1
+                            continue
+                        if expected and document_slug != slug:
+                            suffix = f"_{document['folio']}" if document["folio"] else ""
+                            destination = Path(self._pdf_dir) / f"{slug}_{document['month']}{suffix}.pdf"
+                            if not destination.exists():
+                                shutil.copyfile(path, destination)
+                            path = str(destination)
+                        attrs["pdf_path"] = path
+                        folio = attrs.get("folio") or document["folio"]
+                        if folio:
+                            by_folio[str(folio)] = path
+                        stamp = datetime.combine(issued, datetime.min.time()).replace(hour=12, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+                        bills.append({"last_updated": stamp, "attributes": attrs})
+                    except Exception as err:
+                        errors += 1
+                        _LOGGER.warning("Could not rebuild archived PDF %s: %s", Path(path).name, err)
+            imap = None
+            try:
+                cfg = self._cfg
+                imap = imaplib.IMAP4_SSL(cfg[CONF_IMAP_SERVER], cfg[CONF_IMAP_PORT], timeout=30)
+                imap.login(cfg[CONF_EMAIL], cfg[CONF_PASSWORD])
+                mail = self._find_latest_email_for_service(
+                    imap, service_data, subentry_id, collect_history=True,
+                    full_scan=True, allow_cached_pdf=True, archived_by_folio=by_folio,
+                )
+                bills.extend(mail.get("historical_bills", []))
+            except Exception as err:
+                _LOGGER.warning("Mailbox rebuild failed for service %s: %s", subentry_id, err)
+            finally:
+                if imap is not None:
+                    try:
+                        imap.logout()
+                    except Exception:
+                        pass
+            # All local files have been processed before enforcing normal retention.
+            prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
+        amount_key = {SERVICE_TYPE_COMMON_EXPENSES: "gc_total", SERVICE_TYPE_HOT_WATER: "hot_water_amount"}.get(service_type, "total_amount")
+        for bill in bills:
+            amount = bill["attributes"].get(amount_key)
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount):
+                errors += 1
+        latest = max(reversed(bills), key=lambda bill: bill["last_updated"], default={})
+        return {
+            "last_updated": latest.get("last_updated"),
+            "attributes": latest.get("attributes", {}),
+            "historical_bills": bills,
+            "archive_pdfs": archived,
+            "email_scan_complete": bool(mail.get("scan_completed")),
+            "scan_errors": errors + mail.get("scan_errors", 0),
+        }
+
     def _fetch_single_service_data(self, subentry_id: str) -> dict[str, Any]:
         """Open a fresh IMAP connection and fetch data for one service subentry.
 
@@ -1899,17 +2057,18 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         force: bool = False,
     ) -> dict[str, Any]:
         """Extract the bills before trimming this service's PDF archive."""
-        result = self._find_latest_email_for_service(
-            imap, service_data, subentry_id,
-            previous=previous, collect_history=collect_history,
-            allow_cached_pdf=not force,
-        )
-        slug = customer_document_slug(
-            normalize_service_id(service_data.get(CONF_SERVICE_ID, "")),
-            service_data.get(CONF_CUSTOMER_NUMBER),
-        )
-        prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
-        return result
+        with self._mail_scan_lock:
+            result = self._find_latest_email_for_service(
+                imap, service_data, subentry_id,
+                previous=previous, collect_history=collect_history,
+                allow_cached_pdf=not force,
+            )
+            slug = customer_document_slug(
+                normalize_service_id(service_data.get(CONF_SERVICE_ID, "")),
+                service_data.get(CONF_CUSTOMER_NUMBER),
+            )
+            prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
+            return result
 
     def _find_latest_email_for_service(
         self, imap: imaplib.IMAP4_SSL, service_data: Mapping[str, Any],
@@ -1918,6 +2077,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         collect_history: bool = False,
         *,
         allow_cached_pdf: bool = True,
+        full_scan: bool = False,
+        archived_by_folio: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """Find the latest email for a service and extract attributes."""
         result: dict[str, Any] = {
@@ -1926,9 +2087,12 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         try:
-            imap.select("INBOX")
+            selection = imap.select("INBOX")
+            if full_scan and selection[0] != "OK":
+                return result
 
-            if collect_history:
+            scan_errors = 0
+            if collect_history and not full_scan:
                 # Include all messages received within the chart window. Bill
                 # dates, rather than transport dates, determine chart months.
                 from .cost_history import months_ending
@@ -1943,7 +2107,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return result
 
             email_ids = messages[0].split()
-            if not collect_history:
+            if not collect_history and not full_scan:
                 email_ids = email_ids[-100:]
             historical_bills: list[dict[str, Any]] = []
             newest_bill: tuple[Any, dict[str, Any]] | None = None
@@ -1976,6 +2140,7 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     status, msg_data = imap.fetch(email_id, "(RFC822)")
 
                     if status != "OK":
+                        scan_errors += 1
                         continue
 
                     raw_email = msg_data[0][1]  # type: ignore[index]
@@ -2094,14 +2259,26 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         with download_context as download_dir:
                             # Attempt to download (or locate) the bill PDF
                             try:
-                                pdf_path = download_pdf_from_email(
-                                    msg,
-                                    download_dir,
-                                    customer_document_slug(service_id, expected_customer),
-                                    email_date,
-                                    latest_attributes,
-                                    allow_cached=allow_cached_pdf and not expected_customer,
+                                archived_path = (
+                                    Path(self._pdf_dir) / _build_filename(
+                                        customer_document_slug(service_id, expected_customer),
+                                        email_date, latest_attributes,
+                                    ) if full_scan else None
                                 )
+                                known_folio = (archived_by_folio or {}).get(str(latest_attributes.get("folio", "")))
+                                if full_scan and known_folio:
+                                    archived_path = Path(known_folio)
+                                if archived_path is not None and archived_path.is_file() and not archived_path.is_symlink():
+                                    pdf_path = str(archived_path)
+                                else:
+                                    pdf_path = download_pdf_from_email(
+                                        msg,
+                                        download_dir,
+                                        customer_document_slug(service_id, expected_customer),
+                                        email_date,
+                                        latest_attributes,
+                                        allow_cached=allow_cached_pdf and not expected_customer,
+                                    )
                                 if pdf_path:
                                     latest_attributes["pdf_path"] = pdf_path
                                     extraction_source = "internal"
@@ -2302,6 +2479,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                         service_name,
                                     )
                             except Exception as pdf_err:
+                                if full_scan:
+                                    scan_errors += 1
                                 if service_type == SERVICE_TYPE_COMMON_EXPENSES:
                                     set_common_expenses_diagnostics(
                                         latest_attributes,
@@ -2318,7 +2497,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             if expected_customer and pdf_path:
                                 destination = Path(self._pdf_dir) / Path(pdf_path).name
                                 destination.parent.mkdir(parents=True, exist_ok=True)
-                                shutil.copyfile(pdf_path, destination)
+                                if Path(pdf_path) != destination:
+                                    shutil.copyfile(pdf_path, destination)
                                 pdf_path = str(destination)
                                 latest_attributes["pdf_path"] = pdf_path
                         matched_email = True
@@ -2369,6 +2549,8 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 ),
                             )
                         else:
+                            if full_scan:
+                                scan_errors += 1
                             _LOGGER.warning(
                                 "Concierge Services [%s]: matched bill has no "
                                 "recognisable emission date; status remains a problem",
@@ -2384,7 +2566,14 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
 
                     if match_strategy and collect_history:
-                        newest_bill = (latest_date, latest_attributes)
+                        if (
+                            newest_bill is None
+                            or (latest_date is not None and (
+                                newest_bill[0] is None or latest_date >= newest_bill[0]
+                            ))
+                        ):
+                            newest_bill = (latest_date, latest_attributes)
+                            newest_fingerprint = fingerprint
                         if latest_date is not None:
                             if service_type == SERVICE_TYPE_WATER:
                                 self._recompute_water_derived_attrs(latest_attributes)
@@ -2403,15 +2592,20 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         break
 
                 except Exception as err:
+                    scan_errors += 1
                     _LOGGER.debug("Error processing email %s: %s", email_id, err)
                     continue
 
             if newest_bill is not None:
                 latest_date, latest_attributes = newest_bill
+                accepted_fingerprint = newest_fingerprint
             result["last_updated"] = latest_date if matched_email else None
             result["attributes"] = latest_attributes if matched_email else {}
             if collect_history:
                 result["historical_bills"] = historical_bills
+            if full_scan:
+                result["scan_completed"] = True
+                result["scan_errors"] = scan_errors
             if matched_email:
                 result["email_fingerprint"] = accepted_fingerprint
 

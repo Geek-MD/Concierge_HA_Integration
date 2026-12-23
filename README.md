@@ -20,7 +20,7 @@
 
 **Concierge HA Integration** is a custom integration for [Home Assistant](https://www.home-assistant.io) that allows you to manage utility bills (electricity, water, gas, etc.) received by email. The integration automatically detects services, extracts information from emails, and creates devices and sensors for each service with billing data.
 
-Version **2.2.0** adds customer/account number filters to separate bills from different addresses, and shows hot water included in common-expenses receipts with its own chart and entity group.
+Version **2.3.0** adds the latest amount to each chart card, preserves full common-expenses totals including hot water, and introduces household settings with per-service rescanning. This README is entirely in English.
 
 > **🇨🇱 Geographic scope — Chile only**
 > 
@@ -28,68 +28,67 @@ Version **2.2.0** adds customer/account number filters to separate bills from di
 
 ---
 
-## Panel Concierge (v2.2.0)
+## Concierge Panel (v2.3.0)
 
-La integración agrega **Concierge** a la barra lateral de Home Assistant, sin
-instalar tarjetas adicionales ni editar YAML:
+The integration adds **Concierge** to the Home Assistant sidebar without extra
+cards or YAML configuration:
 
-- **Gráficos** es la pestaña inicial y muestra los costos y entidades. Las
-  pestañas grises de carpeta están juntas, alineadas a la derecha debajo del
-  título y sobre el contenido.
-- **Boletas/Facturas/Comprobantes** agrupa por servicio los PDFs que Concierge
-  conserva en Home Assistant. El ícono PDF abre el documento en otra pestaña
-  del navegador. Se conservan hasta **12 PDFs por servicio**, independientemente
-  del período de los gráficos. La actualización busca los documentos disponibles
-  en INBOX para completar el archivo.
-- Los botones **3 meses, 6 meses, 12 meses y 24 meses** cambian el período de todos
-  los gráficos, incluido el mes actual. El período inicial es de 12 meses y la
-  elección se guarda en el navegador.
-- Cada gráfico muestra el total del período y el promedio mensual en pesos
-  chilenos. El promedio incluye los meses registrados con monto cero y omite los
-  meses sin datos.
-- Los nombres genéricos de los servicios siguen el idioma de Home Assistant
-  (español, inglés, alemán, francés y portugués, con inglés como alternativa).
-  Los nombres personalizados se conservan.
-- Puedes registrar el **número de cliente / cuenta** al agregar o reconfigurar un
-  servicio. Con el filtro activo se ignoran boletas de otros números o sin número
-  identificable. Los PDFs quedan separados por cuenta y el historial se reconstruye
-  al cambiar el filtro.
-- Si gastos comunes incluye **agua caliente**, el panel la muestra con gráfico y
-  entidades propios. El gráfico de gastos comunes descuenta ese cargo para evitar
-  duplicarlo; la entidad del total del comprobante mantiene el valor completo.
-  Al actualizar se reconstruye el historial de gastos comunes desde los correos
-  disponibles para separar ambos costos.
-- Cada servicio agrupa sus entidades en un acordeón que empieza colapsado.
-  Pulsa una entidad para abrir su diálogo de Home Assistant.
-- El helper **`input_boolean.concierge_show_panel`** controla la visibilidad:
-  `on` muestra el panel y `off` lo oculta inmediatamente. Inicialmente está
-  activado y restaura su estado tras reiniciar. Puedes manejarlo desde
-  **Herramientas para desarrolladores → Acciones**, otro dashboard o una
-  automatización, incluso cuando el panel está oculto.
+- **Settings** lets administrators save the household address and each service's
+  customer/account number, and run a rescan for a selected service.
+- **Charts** opens by default and displays costs and entities. The gray folder
+  tabs sit side by side, right-aligned below the title and above the content.
+- **Bills/Invoices/Receipts** groups saved PDFs by service. The PDF icon opens
+  the document in a new browser tab. Up to **12 PDFs per service** are retained,
+  independently of the chart period. Refreshing searches the available INBOX
+  messages to complete the archive.
+- The **3 months, 6 months, 12 months and 24 months** buttons change the period
+  for all charts, including the current month. The default is 12 months, and
+  the selected period is saved in the browser.
+- Each chart displays the **period total**, **monthly average** and **latest
+  amount** in Chilean pesos. The latest amount is the value for the most recent
+  month with data within the selected period. Recorded zero amounts are valid;
+  missing months are excluded from the average. If no month has data, all three
+  metrics display **No data**.
+- Generic service names follow the Home Assistant language (Spanish, English,
+  German, French or Portuguese, with English as the fallback). Custom names
+  are preserved.
+- Enter a **customer/account number** when adding or reconfiguring a service
+  to ignore bills from other accounts or without a readable number. PDFs are
+  archived separately by account, and changing the filter rebuilds its history.
+- When a common-expenses receipt includes **hot water**, the panel displays hot
+  water with its own chart and entity group. The common-expenses chart keeps
+  the **full receipt amount**, including hot water, and shows an explanatory
+  note. The hot-water chart is a breakdown of that amount, so adding both
+  charts together would count the hot-water charge twice.
+- Each service has an entity accordion that starts collapsed. Select an entity
+  to open its Home Assistant details dialog.
+- The **`input_boolean.concierge_show_panel`** helper controls sidebar visibility:
+  `on` shows the panel and `off` hides it immediately. It starts enabled and
+  restores its state after a restart. Control it from **Developer Tools →
+  Actions**, another dashboard or an automation, including while the panel is hidden.
 
-Para un servicio nuevo o al actualizar desde la v2.0.2, Concierge revisa el
-historial disponible en INBOX para cubrir hasta **24 meses**. Esta carga puede
-tardar más si hay muchos mensajes o PDFs que
-requieren OCR. Después, los ciclos habituales siguen leyendo la última boleta.
-Desde la v2.1.1 la lectura inicial se realiza en segundo plano, por lo que el
-panel puede mostrar el historial guardado mientras se completa la búsqueda.
-Cada reinicio o recarga solicita una nueva lectura en segundo plano. Concierge
-registra las conexiones IMAP exitosas en los registros e informa la validación
-del correo durante la configuración.
-El historial queda guardado en el almacenamiento de Home Assistant, independiente
-de la retención de Recorder y de los PDFs.
+For a new service or an upgrade from v2.0.2, Concierge scans the available INBOX
+history to cover up to **24 months**. This may take longer when there are many
+messages or PDFs that require OCR. Regular polling then reads the latest bill.
+Since v2.1.1, the initial scan runs in the background, allowing the panel to show
+saved history while the scan completes. Every restart or reload requests a new
+background scan. Successful IMAP connections and email validation during setup
+are logged. History is saved in Home Assistant storage, independently of Recorder
+retention and the PDF archive.
 
-Los gráficos usan la **fecha de emisión de la boleta**, no la fecha del correo.
-Las copias con la misma fecha de emisión se consideran una misma boleta; una
-corrección reemplaza su monto. Las boletas de fechas distintas en un mismo mes se
-suman. Los meses sin boletas disponibles o sin fecha/monto reconocible aparecen
-como **sin datos**, no como cero. Los importes de gastos comunes y agua caliente
-usan sus respectivos totales para evitar duplicar cargos. Los cambios manuales
-mediante `set_value` también actualizan el historial; una lectura posterior de la
-boleta puede volver a reemplazarlos.
+Charts use the **issue date printed on the bill**, rather than the email date.
+Copies with the same issue date count as one bill; corrections replace its amount.
+Bills with different issue dates in the same month are added together. Months
+without an available bill or readable date/amount display **No data**, rather than
+zero. Manual changes through `set_value` also update history; a later bill scan
+may replace those changes.
 
-El panel actualiza los estados de las entidades en tiempo real y consulta los
-montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el historial.
+Upgrading from v2.2.0 restores the hot-water amounts previously deducted from
+stored common-expenses totals by matching each bill's issue date. The migration
+preserves the separate hot-water history and does not require another email scan.
+
+The panel updates entity states in real time and fetches amounts every 30 seconds.
+Hiding the panel does not stop bill processing or history collection.
 
 ## ✨ Features
 
@@ -110,7 +109,7 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   | Entity | Type | Category | Value / Purpose |
   |---|---|---|---|
   | `binary_sensor.concierge_{id}_status` | Binary sensor | Diagnostic | `on` = problem (no data or data older than 1 month), `off` = OK |
-  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("hace 2 días") |
+  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("2 days ago") |
   | `sensor.concierge_{id}_consumption` | Sensor | — | m³ consumed |
   | `sensor.concierge_{id}_cost_per_unit` | Sensor | — | $/m³ |
   | `sensor.concierge_{id}_total_amount` | Sensor | — | Total bill amount (`$`) |
@@ -122,7 +121,7 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   | Entity | Type | Category | Value / Purpose |
   |---|---|---|---|
   | `binary_sensor.concierge_{id}_status` | Binary sensor | Diagnostic | `on` = problem (no data or data older than 1 month), `off` = OK |
-  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("hace 2 días") |
+  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("2 days ago") |
   | `sensor.concierge_{id}_consumption` | Sensor | — | kWh consumed |
   | `sensor.concierge_{id}_cost_per_unit` | Sensor | — | $/kWh |
   | `sensor.concierge_{id}_total_amount` | Sensor | — | Total bill amount (`$`) |
@@ -138,7 +137,7 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   | Entity | Type | Category | Value / Purpose |
   |---|---|---|---|
   | `binary_sensor.concierge_{id}_status` | Binary sensor | Diagnostic | `on` = problem (no data or data older than 1 month), `off` = OK |
-  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("hace 2 días") |
+  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("2 days ago") |
   | `sensor.concierge_{id}_consumption` | Sensor | — | m³ consumed |
   | `sensor.concierge_{id}_total_amount` ✦ | Sensor | — | Total bill amount (`$`) — `subtotal + other_charges` |
   | `sensor.concierge_{id}_fixed_charge` | Sensor | — | Fixed service charge (`$`) |
@@ -160,12 +159,12 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   | Entity | Type | Category | Value / Purpose |
   |---|---|---|---|
   | `binary_sensor.concierge_{id}_status` | Binary sensor | Diagnostic | `on` = problem (no data or data older than 1 month), `off` = OK |
-  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("hace 2 días") |
-  | `sensor.concierge_{id}_bill` | Sensor | — | GC apartment portion (`$`) — alícuota % of building expense |
+  | `sensor.concierge_{id}_last_update` | Sensor | Diagnostic | Issue date printed on the latest bill — displayed as relative time ("2 days ago") |
+  | `sensor.concierge_{id}_bill` | Sensor | — | GC apartment portion (`$`) — allocation percentage % of building expense |
   | `sensor.concierge_{id}_funds_provision` | Sensor | — | Funds provision amount (`$`) — Bill × Funds % / 100 |
-  | `sensor.concierge_{id}_subtotal` | Sensor | — | Subtotal Departamento (`$`) — Bill + Funds Provision |
-  | `sensor.concierge_{id}_fixed_charge` | Sensor | — | Cargo Fijo (`$`) |
-  | `sensor.concierge_{id}_total` | Sensor | — | Total del mes (`$`) — Subtotal + Hot Water + Cargo Fijo |
+  | `sensor.concierge_{id}_subtotal` | Sensor | — | Apartment subtotal (`$`) — Bill + Funds Provision |
+  | `sensor.concierge_{id}_fixed_charge` | Sensor | — | Fixed charge (`$`) |
+  | `sensor.concierge_{id}_total` | Sensor | — | Monthly total (`$`) — Subtotal + Hot Water + Fixed charge |
   | `sensor.concierge_{id}_hot_water_consumption` | Sensor | — | Hot Water consumption (`m³`) — from addon OCR or PDF Tier 1 |
   | `sensor.concierge_{id}_hot_water_cost_per_unit` | Sensor | — | Hot Water cost per m³ (`$/m³`) — from addon OCR or PDF Tier 1 |
   | `sensor.concierge_{id}_hot_water_amount` | Sensor | — | Hot Water charge (`$`) — from addon OCR, PDF Tier 1, or derived |
@@ -183,11 +182,11 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   and why — see [Logging & Diagnostics](#-logging--diagnostics) for details.
 - 📘 **Home Assistant Logbook task entries** (v1.3.10): Key integration tasks
   (startup, discovery scans, automatic polling, force refresh, recalculate and
-  `set_value`) are now written to the **Registro/Logbook** timeline under the
+  `set_value`) are now written to the **Logbook** timeline under the
   dedicated domain `concierge_ha_tasks`.
 - 🔌 **Concierge addon integration** (v1.4.4): When the
   [Concierge OCR API addon](https://github.com/Geek-MD/Concierge_addon) is installed and
-  running, **Gastos Comunes** and **Agua Caliente** PDF analysis automatically delegates
+  running, **Common Expenses** and **Hot Water** PDF analysis automatically delegates
   to the addon's OCR REST API (PaddleOCR) instead of the built-in pdfminer extractor,
   improving accuracy on image-backed or non-standard PDFs. Starting in **v1.6.1**,
   the integration first requests the addon's built-in
@@ -235,10 +234,10 @@ montos cada 30 segundos. Ocultarlo no detiene la lectura de boletas ni el histor
   - **Gas** extras: `pdf_url`
   - **Common Expenses** extras: `gross_common_expenses`, `gross_common_expenses_percentage`,
     `funds_provision_percentage`, `hot_water_amount`, `subtotal_consumo`,
-    `previous_measure` (Agua Caliente prev meter reading), `actual_measure` (Agua Caliente curr meter reading)
+    `previous_measure` (Hot Water previous meter reading), `actual_measure` (Hot Water current meter reading)
 - 📄 **Heuristic PDF Download**: Automatically downloads the billing PDF for each matched email:
   - If the email has a PDF attachment it is saved directly
-  - Otherwise the HTML body is scanned for billing links (*"ver boleta"*, *"descargue su boleta"*, etc.) and the first valid PDF URL is downloaded
+  - Otherwise the HTML body is scanned for billing links (such as bill-view or bill-download links) and the first valid PDF URL is downloaded
   - Files are saved as `{service_id}_{YYYY-MM}_{folio}.pdf` under `config/concierge_ha_integration/pdfs/`
   - The archive keeps the **12 most recent PDFs per service**, ordered by billing month
   - The reconstructed bill download URL is also exposed as the `pdf_url` sensor attribute (electricity and gas sensors)
@@ -386,7 +385,7 @@ data:
 
 ### Concierge OCR API addon (recommended)
 
-For the best extraction quality on **Gastos Comunes** and **Agua Caliente** PDFs,
+For the best extraction quality on **Common Expenses** and **Hot Water** PDFs,
 install the [Concierge OCR API addon](https://github.com/Geek-MD/Concierge_addon).
 
 Generate a private API token with `openssl rand -hex 32`, paste it into the
@@ -414,24 +413,24 @@ automatically detects and uses.  Installation steps:
 **OCR fallback logs (v2.0.2).** When add-on OCR leaves sensor data incomplete,
 the integration logs the switch to its internal extractor at info level. It
 issues a warning listing missing fields only if required values are still
-unavailable after extraction. For Gastos Comunes, those values are the bill
-amount, subtotal, fixed charge, and total. A standalone Agua Caliente service
+unavailable after extraction. For Common Expenses, those values are the bill
+amount, subtotal, fixed charge, and total. A standalone Hot Water service
 checks consumption, cost per m³, and amount. This change works with the existing
 add-on.
 
 ### Hot Water extraction
 
-Five sensors under each **Gastos Comunes** device report Agua Caliente (hot water)
-data extracted from the same "Nota de Cobro" PDF:
+Five sensors under each **Common Expenses** device report Hot Water (hot water)
+data extracted from the same "billing statement" PDF:
 `hot_water_consumption`, `hot_water_cost_per_unit`, `hot_water_amount`,
 `hot_water_prev_reading`, `hot_water_curr_reading`.
 
 #### How the extraction pipeline works
 
-For every Gastos Comunes bill that arrives, the integration:
+For every Common Expenses bill that arrives, the integration:
 
 1. **Check addon availability** — on Home Assistant Supervisor installs, the integration checks the `concierge_ocr` addon state from Supervisor metadata first and then probes `GET /status` (addon v0.3.1+) using the addon hostname when available (falling back to `GET /health` for older addons and to `http://localhost:8099` outside Supervisor).
-   - **Force Refresh always retries OCR** for Gastos Comunes and Agua Caliente, even if this health probe fails or has a stale negative result; a failed OCR request then continues through the internal fallback.
+   - **Force Refresh always retries OCR** for Common Expenses and Hot Water, even if this health probe fails or has a stale negative result; a failed OCR request then continues through the internal fallback.
    - If `/status` reports `scheduled_outputs`, the integration uses that list to decide whether to request the structured `coe_administraciones` output or go directly to raw OCR.
    - **Addon available →** steps 2–3 use PaddleOCR via the addon REST API.
    - **Addon not available →** steps 2–3 use the internal pdfminer extractor.
@@ -440,7 +439,7 @@ For every Gastos Comunes bill that arrives, the integration:
    text. An incomplete structured addon result is supplemented from raw OCR and
    then the internal extractor.
 4. **Finalize and derive fields** — bill and funds are validated against the
-   building total, alícuota and funds percentage; subtotal and the complete
+   building total, allocation percentage and funds percentage; subtotal and the complete
    monthly total are then recalculated.
 5. **Sensors updated** — `hot_water_consumption`, `hot_water_cost_per_unit`,
    `hot_water_amount`, `hot_water_prev_reading`, and `hot_water_curr_reading`
@@ -455,7 +454,7 @@ For every Gastos Comunes bill that arrives, the integration:
 
 No OCR.space API key is required.
 
-For the best Gastos Comunes / Hot Water OCR accuracy, also install the
+For the best Common Expenses / Hot Water OCR accuracy, also install the
 [Concierge OCR API addon](https://github.com/Geek-MD/Concierge_addon)
 (see [Prerequisites](#-prerequisites) above). It is optional — the integration
 works without it using the built-in pdfminer extractor.
@@ -539,11 +538,48 @@ its consumption, unit price, amount and meter-reading entities. The existing
 sensors retain their IDs and remain linked to the source device in Home Assistant.
 No extra service needs to be configured.
 
-The common-expenses chart deducts the identified hot-water charge so the two
-charts do not count the same amount twice. The total-receipt entity keeps the
-full payable amount, and the shared PDF stays under Common Expenses. On upgrade,
-the common-expenses chart history is rebuilt from available inbox messages to
-separate the two costs. Both histories follow the source service's customer filter.
+The common-expenses chart and total-receipt entity both keep the full payable
+amount, including hot water. An explanatory note on the common-expenses card
+identifies this inclusion. The separate hot-water chart provides a breakdown;
+its amount must not be added to the common-expenses total. The shared PDF stays
+under Common Expenses. Both histories follow the source service's customer filter.
+On upgrade from v2.2.0, previously deducted charges are restored from the saved
+hot-water history without scanning email again.
+
+#### Household settings and per-service rescanning
+
+Open **Concierge → Settings** as a Home Assistant administrator. Save the household
+address in its own field. Each configured source service has a customer/account
+number field, its own **Save** button, and a **Rescan this service** button. A detected
+number from the current bill is shown for reference; verify that it belongs to the
+current address before saving it. Leave the number empty to accept all accounts.
+The address is stored as household reference information; bill filtering uses the
+saved customer/account number.
+
+Save customer-number edits before rescanning. Saving settings reloads the
+integration, while preserving IMAP credentials and other options. Wait for any
+active rescan to finish before changing settings. Embedded hot water shares the
+common-expenses source and is rebuilt through that source's rescan button.
+
+A service rescan runs in the background and:
+
+1. Re-extracts the service's saved PDFs before archive retention is applied,
+   including verified legacy PDFs belonging to the selected customer.
+2. Searches **all INBOX messages**, without the normal 100-message limit or the
+   automatic history scan's received-date window. Other mail folders are not scanned.
+3. Reuses PDFs already saved under the same filename or verified bill number;
+   **only missing PDFs are downloaded**. OCR and internal extraction are retried
+   on saved documents to recover incomplete billing fields.
+4. Updates sensors and both relevant cost histories from the extracted bill
+   dates. Existing valid history is preserved if a document cannot be read;
+   recovering an older bill does not replace newer live sensor values.
+
+Each service displays its own queued, running, complete or incomplete status,
+including counts of bill dates read and saved PDFs checked. Duplicate rescans for
+the same service are blocked. You can switch tabs while it runs; returning to
+Settings displays the latest status. A failed scan can be retried from the same
+button. Graphs still cover **24 months**, and the normal **12 PDFs per service**
+retention limit remains in place after processing all available files.
 
 #### Filter bills by customer number
 
@@ -658,26 +694,26 @@ with five entities:
 - ✅ Billing attribute extraction from email body and PDF (folio, billing period, amounts, consumption, customer number, address, due date, etc.)
 - ✅ PDF content analysis: extracts structured billing data from downloaded PDFs (Enel, Metrogas)
 - ✅ `pdf_url` attribute on electricity and gas status binary sensors — exposes the bill download URL; correctly populated even when the PDF is already cached (v0.7.10)
-- ✅ Metrogas/fidelizador.com bill URL reliably extracted from the plain-text email body via the `[image: Ver boleta]` marker and raw QP-line reconstruction (v0.7.13)
+- ✅ Metrogas/fidelizador.com bill URL reliably extracted from the plain-text email body via the provider’s bill-view image marker and raw QP-line reconstruction (v0.7.13)
 - ✅ acepta.com Custodium multi-hop PDF download: follows the full chain (fidelizador tracking URL → outer wrapper → Custodium JS page → PdfView "no plugin" page → PDF); handles percent-encoded hrefs, extra rendering parameters, and root-relative paths (v0.7.15)
 - ✅ Per-service entity architecture (v0.7.0): each service device exposes `binary_sensor.concierge_{id}_status` (Diagnostic) + `sensor.concierge_{id}_last_update` (Diagnostic) + `sensor.concierge_{id}_consumption` + `sensor.concierge_{id}_cost_per_unit` + `sensor.concierge_{id}_total_amount`
 - ✅ `sensor.concierge_{id}_last_update` holds the full ISO 8601 bill datetime (v0.7.1)
 - ✅ `set_value` manual-override service (v0.9.0): forces a correct value for any named attribute of a Concierge entity; entity picker is filtered to Concierge HA Integration only; `extraction_confidence` is set to 100 on overridden sensors (v0.9.3: entity selection moved to HA `target` so `attribute` and `value` render as proper form inputs in the UI; v0.9.4: restricted to exactly one entity per call; formula-derived sensors auto-recalculate when an input changes)
 - ✅ `force_refresh` service (v0.8.4): forces immediate email scan + PDF analysis for a single device; device picker is filtered to Concierge HA Integration only
 - ✅ Per-device *Force Refresh* button entity (v0.8.4): `button.concierge_{id}_force_refresh` appears in the device Configuration panel; pressing it triggers the same targeted refresh as the service
-- ✅ Agua Caliente sensors on the Gastos Comunes device (v0.9.5): five dedicated sensor entities (`consumption`, `cost_per_unit`, `amount`, `prev_reading`, `curr_reading`) are automatically created for every Gastos Comunes service and populated from the same "Nota de Cobro" PDF text layer — no separate "Agua Caliente" service device is required or supported, since the hot-water data lives exclusively inside the Gastos Comunes email/PDF
-- ✅ **Gastos Comunes PDF extraction generalised for any building (v1.1.0)**: alícuota, fondos, and building-total patterns were previously hard-coded to the reference building's values; they now match any building's Nota de Cobro regardless of alícuota magnitude, fondos percentage, or total size; the three-amounts fallback is scoped to the breakdown section to prevent false matches
-- ✅ **Forwarded-email detection fixed (v1.2.1)**: a new fifth strategy (`service-type-pattern-fallback`) iterates the canonical `SERVICE_PATTERNS` list so that Spanish-language keywords ("gastos comunes", "aguas andinas", "metrogas", …) are recognised regardless of the sender address, fixing cases where bills forwarded through Gmail or other generic webmail providers were silently missed
+- ✅ Hot Water sensors on the Common Expenses device (v0.9.5): five dedicated sensor entities (`consumption`, `cost_per_unit`, `amount`, `prev_reading`, `curr_reading`) are automatically created for every Common Expenses service and populated from the same "billing statement" PDF text layer — no separate "Hot Water" service device is required or supported, since the hot-water data lives exclusively inside the Common Expenses email/PDF
+- ✅ **Common Expenses PDF extraction generalised for any building (v1.1.0)**: allocation percentage, reserve-fund, and building-total patterns were previously hard-coded to the reference building's values; they now match any building's billing statement regardless of allocation percentage magnitude, reserve-fund percentage, or total size; the three-amounts fallback is scoped to the breakdown section to prevent false matches
+- ✅ **Forwarded-email detection fixed (v1.2.1)**: a new fifth strategy (`service-type-pattern-fallback`) iterates the canonical `SERVICE_PATTERNS` list so that Spanish-language keywords (common-expenses terms and utility provider names) are recognised regardless of the sender address, fixing cases where bills forwarded through Gmail or other generic webmail providers were silently missed
 - ✅ **Structured email-processing logs (v1.2.2)**: every mailbox scan now emits `INFO`-level entries for each matched email (from, subject, date, **detection strategy**), extracted attributes (email body and PDF), and PDF emission-date overrides; `DEBUG`-level entries cover every email evaluated and every non-match — see [Logging & Diagnostics](#-logging--diagnostics)
-- ✅ **Registro/Logbook task timeline (v1.3.10)**: the integration now publishes task entries to Home Assistant Logbook under `concierge_ha_tasks` for startup, discovery, automatic IMAP polling, force refresh, recalculate and manual `set_value` operations
-- ✅ **Concierge addon integration (v1.4.1)**: when the [Concierge OCR API addon](https://github.com/Geek-MD/Concierge_addon) is installed and running, Gastos Comunes and Agua Caliente PDF analysis delegates to the addon's PaddleOCR REST API instead of the internal pdfminer extractor; detection is now Supervisor-aware and the persistent HA notification is dismissed correctly on Supervisor-based installs
+- ✅ **Logbook task timeline (v1.3.10)**: the integration now publishes task entries to Home Assistant Logbook under `concierge_ha_tasks` for startup, discovery, automatic IMAP polling, force refresh, recalculate and manual `set_value` operations
+- ✅ **Concierge addon integration (v1.4.1)**: when the [Concierge OCR API addon](https://github.com/Geek-MD/Concierge_addon) is installed and running, Common Expenses and Hot Water PDF analysis delegates to the addon's PaddleOCR REST API instead of the internal pdfminer extractor; detection is now Supervisor-aware and the persistent HA notification is dismissed correctly on Supervisor-based installs
 - ✅ **Addon startup grace period (v1.4.2)**: a 3-minute grace period is now observed after HA starts before the "addon not installed" persistent notification is created, preventing false positives when the addon is installed but has not finished starting yet
-- ✅ **Reliable Gastos Comunes refresh and reconciliation (v1.7.2)**: incomplete
+- ✅ **Reliable Common Expenses refresh and reconciliation (v1.7.2)**: incomplete
   structured responses are supplemented with raw OCR/internal extraction,
   bill/funds/subtotal/total values are arithmetically reconciled, false
   three-amount matches in the totals block are rejected, and Force Refresh
   preserves previously valid values omitted by a partial extraction
-- ✅ **Structured Gastos Comunes compatibility (v1.7.3)**: currency cells are
+- ✅ **Structured Common Expenses compatibility (v1.7.3)**: currency cells are
   parsed without silently becoming zero, while nested fields and compatible
   template-key aliases continue populating the corresponding sensors
 
@@ -712,10 +748,10 @@ logger:
 Use `info` instead of `debug` if you only want the match/extraction lines without
 the per-email evaluation noise.
 
-### Logbook task entries (Registro)
+### Logbook task entries
 
 Starting with **v1.3.10**, Concierge also writes task-level entries to Home
-Assistant **Logbook / Registro** using the dedicated domain
+Assistant **Logbook** using the dedicated domain
 `concierge_ha_tasks`. This lets you follow what the integration did over time
 without enabling verbose logger output.
 
@@ -725,7 +761,7 @@ without enabling verbose logger output.
 |-------|-------------|-----------------|
 | `DEBUG` | Every email fetched from the mailbox | `Concierge Services [Gas]: evaluating email — from='...', subject='...'` |
 | `DEBUG` | Email did **not** match the service | `Concierge Services [Gas]: email did not match — from='...', subject='...'` |
-| `INFO` | Email **matched** — shows which strategy triggered it | `Concierge Services [Gas]: email matched via strategy 'sender-domain' — from='facturas@metrogas.cl', subject='Boleta Marzo 2026', date='...'` |
+| `INFO` | Email **matched** — shows which strategy triggered it | `Concierge Services [Gas]: email matched via strategy 'sender-domain' — from='facturas@metrogas.cl', subject='March 2026 bill', date='...'` |
 | `INFO` | Attributes extracted from the email body | `Concierge Services [Gas]: attributes extracted from email body — total_amount=45230, consumption=18.3` |
 | `INFO` | PDF attachment found and being processed | `Concierge Services [Common Expenses]: PDF found at '/config/.../gc_2026-04.pdf' — extracting additional attributes` |
 | `INFO` | Addon OCR API used for PDF analysis | `Concierge Services [Common Expenses]: using Concierge addon OCR API for PDF '/config/.../gc_2026-04.pdf'` |
@@ -746,7 +782,7 @@ configured service.  The strategy name appears in the `INFO` match log line:
 | `service-name-keywords` | Every significant word (> 3 chars) from the service name appears in the combined email text |
 | `service-id-pattern` | The service ID slug matches a whole-word pattern in the email text |
 | `sample-subject-keywords` | At least one unique keyword from the sample subject is found in the email (handles forwarded bills) |
-| `service-type-pattern-fallback` | A canonical Spanish-language pattern for this service type (e.g. *"gastos comunes"*, *"aguas andinas"*) matches the email text — last resort for forwarded emails via generic webmail providers |
+| `service-type-pattern-fallback` | A canonical Spanish-language pattern for this service type (for example, common-expenses terms or utility provider names) matches the email text — last resort for forwarded emails via generic webmail providers |
 
 ---
 

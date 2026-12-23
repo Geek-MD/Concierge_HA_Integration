@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-21
+
+### Added
+
+- Add an admin-only Settings tab for the household address and per-service
+  customer numbers, preserving other integration options on save.
+- Add an individual background rescan button for each source service. Re-extract
+  saved PDFs, inspect all INBOX messages and download only missing PDFs. Recover
+  incomplete history without replacing newer sensors with older bills, and
+  display per-service progress and incomplete-result status.
+- Display the latest recorded monthly amount alongside the period total and
+  monthly average on each chart card. Missing months are skipped, and zero
+  amounts remain valid within the selected period.
+
+### Changed
+
+- Preserve the full common-expenses amount, including hot water, and show an
+  explanatory note. Keep the separate hot-water chart and entity group.
+- Restore charges deducted from v2.2.0 common-expenses history using matching
+  saved hot-water records, without requiring another mailbox scan.
+- Provide the entire README in English and update the manifest and panel assets
+  for v2.3.0.
+
 ## [2.2.0] - 2026-12-21
 
 ### Added

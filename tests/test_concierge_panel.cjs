@@ -111,7 +111,7 @@ test("charts open first and the documents tab opens an authenticated PDF", async
   const root = panel.shadowRoot;
   const charts = () => root.find(node => node.className === "chart");
   const tabs = () => root.querySelector(".tab-row").querySelectorAll("button");
-  assert.deepEqual(tabs().map(tab => tab.textContent), ["Gráficos", "Boletas/Facturas/Comprobantes"]);
+  assert.deepEqual(tabs().map(tab => tab.textContent), ["Gráficos", "Boletas/Facturas/Comprobantes", "Configuración"]);
   assert.equal(root.querySelector(".tabs").attributes["aria-orientation"], "horizontal");
   assert.equal(tabs()[0].attributes["aria-selected"], "true");
   assert.equal(charts().length, 2);
@@ -147,8 +147,8 @@ test("embedded hot water has its own chart and entity group", () => {
   const { panel } = fixture();
   const months = amount => [{ month: "2026-12", amount }];
   panel._data = { services: [
-    { id: "gc", name: "Common Expenses", service_type: "common_expenses", months: months(120000),
-      excludes_hot_water: true, entities: [{ entity_id: "sensor.gc_total" }], documents: [] },
+    { id: "gc", name: "Common Expenses", service_type: "common_expenses", months: months(150000),
+      includes_hot_water: true, entities: [{ entity_id: "sensor.gc_total" }], documents: [] },
     { id: "gc:hot_water", parent_id: "gc", name: "Hot Water", service_type: "hot_water", months: months(30000),
       entities: [{ entity_id: "sensor.renamed_hot_water" }], documents: [] },
   ] };
@@ -160,5 +160,94 @@ test("embedded hot water has its own chart and entity group", () => {
   assert.deepEqual(groups.map(group => group.querySelectorAll("[data-entity-id]").map(node => node.dataset.entityId)),
     [["sensor.gc_total"], ["sensor.renamed_hot_water"]]);
   assert.equal(root.find(node => node.className === "chart").length, 2);
-  assert.equal(root.querySelectorAll("small").some(node => node.textContent.includes("se descuenta")), true);
+  assert.equal(root.querySelectorAll("small").some(node => node.textContent.includes("incluyen el costo de agua caliente")), true);
+});
+
+test("latest amount skips missing months and preserves a zero charge", () => {
+  const { panel } = fixture();
+  panel.shadowRoot.querySelector('[data-period="3"]').listeners.click();
+  const metrics = panel.shadowRoot.querySelector(".metrics");
+  assert.deepEqual(metrics.children.map(metric => metric.querySelector("small").textContent),
+    ["Total del período", "Promedio mensual", "Último monto"]);
+  const money = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
+  assert.deepEqual(metrics.children.map(metric => metric.querySelector(".amount").textContent),
+    [money.format(90), money.format(45), money.format(0)]);
+});
+
+test("latest amount follows the selected period and missing data displays no data", () => {
+  const { panel } = fixture();
+  panel._data.services[0].months.forEach((month, index) => { month.amount = index === 18 ? 275 : null; });
+  panel._render();
+  const amounts = () => panel.shadowRoot.querySelector(".metrics").querySelectorAll(".amount").map(node => node.textContent);
+  const money = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
+  assert.equal(amounts()[2], money.format(275));
+  panel.shadowRoot.querySelector('[data-period="3"]').listeners.click();
+  assert.deepEqual(amounts(), ["Sin datos", "Sin datos", "Sin datos"]);
+  panel.shadowRoot.querySelector('[data-period="6"]').listeners.click();
+  assert.equal(amounts()[2], money.format(275));
+  panel.hass = { locale: { language: "en" }, states: {} };
+  assert.equal(panel.shadowRoot.querySelector(".metrics").children[2].querySelector("small").textContent, "Latest amount");
+});
+
+
+test("settings save each customer number and rescan only the selected source", async () => {
+  const { panel } = fixture();
+  const calls = [];
+  panel._hass.user = { is_admin: true };
+  panel._hass.callWS = async message => { calls.push(message); return { saved: true }; };
+  panel._settings = { address: "42 Main Street", services: [
+    { id: "water", name: "Water", service_type: "water", customer_number: "00123", detected_customer_number: "00123" },
+    { id: "gc", name: "Common Expenses", service_type: "common_expenses", customer_number: "" },
+  ] };
+  panel._settingsDraft = { address: "42 Main Street", customers: { water: "00123", gc: "" } };
+  panel._selectTab("settings");
+  const cards = panel.shadowRoot.querySelector(".settings-grid").querySelectorAll("article");
+  const address = cards[0].querySelector("input");
+  address.value = "64 New Street";
+  address.listeners.input();
+  await cards[0].querySelector("button").listeners.click();
+  assert.equal(calls[0].address, "64 New Street");
+  const input = cards[1].querySelector("input");
+  input.value = "00012-3";
+  input.listeners.input();
+  assert.equal(cards[1].querySelectorAll("button")[1].disabled, true);
+  await cards[1].querySelector("button").listeners.click();
+  assert.equal(calls[1].type, "concierge_ha_integration/panel_save_settings");
+  assert.equal(calls[1].subentry_id, "water");
+  assert.equal(calls[1].customer_number, "00012-3");
+  await cards[1].querySelectorAll("button")[1].listeners.click();
+  assert.equal(calls[2].type, "concierge_ha_integration/panel_rescan");
+  assert.equal(calls[2].subentry_id, "water");
+  assert.equal(cards[1].querySelectorAll("button")[1].disabled, true);
+  assert.equal(cards[2].querySelectorAll("button")[1].disabled, false);
+  assert.equal(panel._settingsDraft.address, "64 New Street");
+});
+
+test("settings are unavailable to non-admins and tabs support three-way keyboard navigation", () => {
+  const { panel } = fixture();
+  const tabs = () => panel.shadowRoot.querySelector(".tab-row").querySelectorAll("button");
+  tabs()[0].listeners.keydown({ key: "End", preventDefault() {} });
+  assert.equal(tabs()[2].attributes["aria-selected"], "true");
+  assert.equal(panel.shadowRoot.querySelectorAll("input").length, 0);
+  assert.equal(panel.shadowRoot.querySelectorAll("p").some(node => node.textContent.includes("administradores")), true);
+  tabs()[2].listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(tabs()[0].attributes["aria-selected"], "true");
+  tabs()[0].listeners.keydown({ key: "ArrowLeft", preventDefault() {} });
+  assert.equal(tabs()[2].attributes["aria-selected"], "true");
+});
+
+test("polling recovery status preserves an unfinished settings edit", async () => {
+  const { panel } = fixture();
+  panel._hass.user = { is_admin: true };
+  panel._settings = { address: "", services: [{ id: "water", name: "Water", service_type: "water", customer_number: "00123" }] };
+  panel._settingsDraft = { address: "", customers: { water: "00123" } };
+  panel._selectTab("settings");
+  const inputs = panel.shadowRoot.querySelectorAll("input");
+  inputs[1].value = "00045";
+  inputs[1].listeners.input();
+  panel._hass.callWS = async () => ({ services: panel._data.services, rescans: { water: { state: "running" } } });
+  await panel._load();
+  assert.equal(panel.shadowRoot.querySelectorAll("input")[1], inputs[1]);
+  assert.equal(inputs[1].value, "00045");
+  assert.equal(panel._settingsDraft.customers.water, "00045");
 });

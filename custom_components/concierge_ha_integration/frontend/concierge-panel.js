@@ -11,9 +11,19 @@ const SERVICE_NAMES = {
 };
 const UI = {
   en: {
-    excludesHotWater: "Hot water is deducted from these amounts and shown separately.",
+    settings: "Settings", address: "Household address", customerNumber: "Customer / account number",
+    save: "Save", saved: "Saved. The integration is reloading.", loading: "Loading settings…",
+    saveFirst: "Save this customer number before rescanning.",
+    settingsHelp: "Leave a customer number empty to accept all accounts. Save changes before starting a rescan.",
+    detectedNumber: number => `Detected on the current bill: ${number}. Verify that it belongs to this address.`,
+    rescan: "Rescan this service", rescanHelp: "Re-analyze saved PDFs and check all INBOX messages. Only missing PDFs are downloaded. Existing valid history is preserved if some documents cannot be read.",
+    rescanStates: { queued: "Queued", running: "Rescanning…", complete: "Rescan complete", partial: "Rescan finished with incomplete results. Some files or messages could not be read.", empty: "No matching bills found. Existing data was kept.", failed: "Rescan failed. Existing data was kept.", cancelled: "Rescan interrupted" },
+    rescanSummary: (bills, files) => `${bills} bill dates read; ${files} saved PDFs checked.`,
+    adminOnly: "Only administrators can view or change these settings.",
+    settingsError: "Could not complete the action. Check the connection and wait for any active rescan to finish before saving settings.",
+    includesHotWater: "These amounts include hot water, which is also shown separately.",
     heading: "Monthly costs", period: "Chart period", months: n => `${n} months`,
-    total: "Period total", average: "Monthly average", missing: "No data",
+    total: "Period total", average: "Monthly average", latest: "Latest amount", missing: "No data",
     coverage: (known, n) => `${known} of ${n} months with data`,
     description: "Amounts are grouped by the month each bill was issued.",
     empty: "Add a service in Concierge settings to get started.",
@@ -26,9 +36,19 @@ const UI = {
     folio: "Document no.", pdfError: "Could not open the PDF. Try again or check that it is still available.",
   },
   es: {
-    excludesHotWater: "El agua caliente se muestra por separado y se descuenta de estos montos.",
+    settings: "Configuración", address: "Dirección del domicilio", customerNumber: "Número de cliente / cuenta",
+    save: "Guardar", saved: "Guardado. La integración se está recargando.", loading: "Cargando configuración…",
+    saveFirst: "Guarda este número de cliente antes de reescanear.",
+    settingsHelp: "Deja el número de cliente vacío para aceptar todas las cuentas. Guarda los cambios antes de iniciar un reescaneo.",
+    detectedNumber: number => `Detectado en el comprobante actual: ${number}. Verifica que corresponda a este domicilio.`,
+    rescan: "Reescanear este servicio", rescanHelp: "Vuelve a analizar los PDF guardados y revisa todos los mensajes de INBOX. Solo descarga los PDF que faltan. Si algún documento no se puede leer, conserva el historial válido existente.",
+    rescanStates: { queued: "En espera", running: "Reescaneando…", complete: "Reescaneo completo", partial: "Reescaneo terminado con resultados incompletos. Algunos archivos o correos no se pudieron leer.", empty: "No se encontraron comprobantes coincidentes. Se conservaron los datos existentes.", failed: "Falló el reescaneo. Se conservaron los datos existentes.", cancelled: "Reescaneo interrumpido" },
+    rescanSummary: (bills, files) => `${bills} fechas de comprobantes leídas; ${files} PDF guardados revisados.`,
+    adminOnly: "Solo los administradores pueden ver o cambiar esta configuración.",
+    settingsError: "No se pudo completar la acción. Revisa la conexión y espera a que termine cualquier reescaneo antes de guardar cambios.",
+    includesHotWater: "Estos montos incluyen el costo de agua caliente, que también se muestra por separado.",
     heading: "Costos mensuales", period: "Período de los gráficos", months: n => `${n} meses`,
-    total: "Total del período", average: "Promedio mensual", missing: "Sin datos",
+    total: "Total del período", average: "Promedio mensual", latest: "Último monto", missing: "Sin datos",
     coverage: (known, n) => `${known} de ${n} meses con datos`,
     description: "Los montos se agrupan por el mes de emisión de cada boleta.",
     empty: "Agrega un servicio en la configuración de Concierge para comenzar.",
@@ -106,11 +126,13 @@ class ConciergePanel extends HTMLElement {
       if (serialized !== this._serialized) {
         this._data = data;
         this._serialized = serialized;
-        this._render();
+        if (this._activeTab === "settings") this._updateRescanStatuses();
+        else this._render();
       }
     } catch (error) {
       if (this.isConnected && request === this._request) {
         this._serialized = null;
+        if (this._activeTab === "settings") return;
         this._shell();
         this._text(this._main, "p", this._strings.error);
       }
@@ -140,6 +162,10 @@ class ConciergePanel extends HTMLElement {
       main { min-width:0; padding:16px 24px 24px; }
       h2 { margin-top:28px; } .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:20px; }
       article { padding:20px; border-radius:var(--ha-card-border-radius,12px); border:1px solid var(--divider-color); background:var(--ha-card-background,var(--card-background-color)); }
+      .settings-grid { display:grid; gap:16px; }
+      .settings-grid label { display:block; margin:12px 0; }
+      .settings-grid input { display:block; box-sizing:border-box; width:100%; max-width:600px; padding:10px; margin-top:6px; border:1px solid var(--divider-color); border-radius:6px; background:var(--card-background-color); color:var(--primary-text-color); font:inherit; }
+      .settings-grid button { margin:8px 8px 8px 0; }
       h3 { margin:0 0 12px; } .metrics { display:flex; flex-wrap:wrap; gap:8px 24px; margin:8px 0; }
       .amount { font-size:22px; font-weight:600; }
       p, small { color:var(--secondary-text-color); } .chart { display:flex; align-items:end; height:170px; gap:clamp(2px,1vw,5px); margin-top:18px; }
@@ -191,7 +217,7 @@ class ConciergePanel extends HTMLElement {
     tabs.setAttribute("aria-orientation", "horizontal");
     tabs.setAttribute("aria-label", ui.tabs);
     this.shadowRoot.querySelector(".tab-row").append(tabs);
-    const tabNames = ["charts", "documents"];
+    const tabNames = ["charts", "documents", "settings"];
     for (const name of tabNames) {
       const active = this._activeTab === name;
       const tab = this._text(tabs, "button", ui[name]);
@@ -205,9 +231,10 @@ class ConciergePanel extends HTMLElement {
       tab.addEventListener("keydown", event => {
         let target;
         if (event.key === "Home") target = tabNames[0];
-        else if (event.key === "End") target = tabNames[1];
+        else if (event.key === "End") target = tabNames.at(-1);
         else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-          target = tabNames.find(candidate => candidate !== name);
+          const offset = event.key === "ArrowRight" ? 1 : -1;
+          target = tabNames[(tabNames.indexOf(name) + offset + tabNames.length) % tabNames.length];
         }
         if (target) {
           event.preventDefault();
@@ -221,6 +248,7 @@ class ConciergePanel extends HTMLElement {
     content.setAttribute("aria-labelledby", `tab-${this._activeTab}`);
     this._main.append(content);
     if (this._activeTab === "documents") this._renderDocuments(content);
+    else if (this._activeTab === "settings") this._renderSettings(content);
     else this._renderCharts(content);
   }
 
@@ -230,6 +258,132 @@ class ConciergePanel extends HTMLElement {
       this._render();
     }
     this.shadowRoot.getElementById(`tab-${name}`)?.focus();
+    if (name === "settings" && !this._settings && this._hass.user?.is_admin) this._loadSettings();
+  }
+
+  async _loadSettings() {
+    if (this._settingsLoading) return;
+    this._settingsLoading = true;
+    try {
+      this._settings = await this._hass.callWS({ type: "concierge_ha_integration/panel_settings" });
+      this._settingsDraft ||= {
+        address: this._settings.address || "",
+        customers: Object.fromEntries(this._settings.services.map(service => [service.id, service.customer_number || ""])),
+      };
+      this._settingsMessage = "";
+    } catch {
+      this._settingsMessage = this._strings.settingsError;
+    } finally {
+      this._settingsLoading = false;
+      if (this.isConnected && this._activeTab === "settings") this._render();
+    }
+  }
+
+  _renderSettings(content) {
+    const ui = this._strings;
+    this._text(content, "h2", ui.settings);
+    if (!this._hass.user?.is_admin) {
+      this._text(content, "p", ui.adminOnly);
+      return;
+    }
+    const status = this._text(content, "p", this._settingsMessage || "");
+    status.setAttribute("role", "status");
+    this._settingsStatus = status;
+    if (!this._settings) {
+      if (!this._settingsMessage) this._text(content, "p", ui.loading);
+      else {
+        const retry = this._text(content, "button", ui.settings);
+        retry.addEventListener("click", () => this._loadSettings());
+      }
+      return;
+    }
+    const grid = document.createElement("section");
+    grid.className = "settings-grid";
+    content.append(grid);
+    const addressCard = document.createElement("article");
+    grid.append(addressCard);
+    const addressLabel = this._text(addressCard, "label", ui.address);
+    const address = document.createElement("input");
+    address.type = "text";
+    address.maxLength = 500;
+    address.autocomplete = "street-address";
+    address.value = this._settingsDraft.address;
+    address.addEventListener("input", () => { this._settingsDraft.address = address.value; });
+    addressLabel.append(address);
+    const saveAddress = this._text(addressCard, "button", ui.save);
+    saveAddress.addEventListener("click", () => this._saveSettings({ address: this._settingsDraft.address }, saveAddress));
+    this._text(grid, "p", ui.settingsHelp);
+    this._rescanElements = new Map();
+    for (const service of this._settings.services) {
+      const card = document.createElement("article");
+      grid.append(card);
+      this._text(card, "h3", serviceName(service, this._language));
+      const label = this._text(card, "label", ui.customerNumber);
+      const number = document.createElement("input");
+      number.type = "text";
+      number.maxLength = 100;
+      number.value = this._settingsDraft.customers[service.id] || "";
+      number.addEventListener("input", () => { this._settingsDraft.customers[service.id] = number.value; this._updateRescanStatuses(); });
+      label.append(number);
+      if (service.detected_customer_number) this._text(card, "p", ui.detectedNumber(service.detected_customer_number));
+      const save = this._text(card, "button", ui.save);
+      save.addEventListener("click", () => this._saveSettings({
+        subentry_id: service.id, customer_number: this._settingsDraft.customers[service.id] || "",
+      }, save));
+      this._text(card, "p", ui.rescanHelp);
+      const rescan = this._text(card, "button", ui.rescan);
+      rescan.dataset.rescanId = service.id;
+      rescan.addEventListener("click", () => this._startRescan(service.id));
+      const progress = this._text(card, "p", "");
+      progress.setAttribute("role", "status");
+      this._rescanElements.set(service.id, { button: rescan, status: progress });
+    }
+    this._updateRescanStatuses();
+  }
+
+  async _saveSettings(changes, button) {
+    button.disabled = true;
+    try {
+      await this._hass.callWS({ type: "concierge_ha_integration/panel_save_settings", ...changes });
+      if (changes.subentry_id) {
+        const service = this._settings.services.find(item => item.id === changes.subentry_id);
+        service.customer_number = changes.customer_number;
+      }
+      this._settingsMessage = this._strings.saved;
+    } catch {
+      this._settingsMessage = this._strings.settingsError;
+    } finally {
+      this._settingsStatus.textContent = this._settingsMessage;
+      button.disabled = false;
+      this._updateRescanStatuses();
+    }
+  }
+
+  async _startRescan(subentryId) {
+    const elements = this._rescanElements.get(subentryId);
+    elements.button.disabled = true;
+    try {
+      await this._hass.callWS({ type: "concierge_ha_integration/panel_rescan", subentry_id: subentryId });
+      this._data.rescans ||= {};
+      this._data.rescans[subentryId] = { state: "queued" };
+      this._updateRescanStatuses();
+    } catch {
+      elements.status.textContent = this._strings.settingsError;
+      elements.button.disabled = false;
+    }
+  }
+
+  _updateRescanStatuses() {
+    for (const [id, elements] of this._rescanElements || []) {
+      const job = this._data.rescans?.[id];
+      const configured = this._settings?.services.find(service => service.id === id)?.customer_number || "";
+      const unsaved = (this._settingsDraft?.customers[id] || "") !== configured;
+      elements.button.disabled = unsaved || job?.state === "queued" || job?.state === "running";
+      elements.status.textContent = job ? this._strings.rescanStates[job.state] || "" : unsaved ? this._strings.saveFirst : "";
+      if (job && Number.isFinite(job.bills_found)) {
+        elements.status.textContent += ` ${this._strings.rescanSummary(job.bills_found, job.archive_pdfs)}`;
+      }
+    }
   }
 
   _renderDocuments(content) {
@@ -331,13 +485,13 @@ class ConciergePanel extends HTMLElement {
       grid.append(card);
       const name = serviceName(service, this._language);
       this._text(card, "h3", name);
-      if (service.excludes_hot_water) this._text(card, "small", ui.excludesHotWater);
+      if (service.includes_hot_water) this._text(card, "small", ui.includesHotWater);
       const months = service.months.slice(-this._period);
       const known = months.filter(month => Number.isFinite(month.amount));
       const total = known.reduce((sum, month) => sum + month.amount, 0);
       const metrics = document.createElement("div");
       metrics.className = "metrics";
-      for (const [label, amount] of [[ui.total, total], [ui.average, total / known.length]]) {
+      for (const [label, amount] of [[ui.total, total], [ui.average, total / known.length], [ui.latest, known.at(-1)?.amount]]) {
         const metric = document.createElement("div");
         this._text(metric, "small", label);
         this._text(metric, "div", known.length ? currency.format(amount) : ui.missing).className = "amount";

@@ -4,7 +4,7 @@ import imaplib
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 _CONFIG_FLOW = (
     Path(__file__).parents[1] / "custom_components" / "concierge_ha_integration"
@@ -50,3 +50,18 @@ class ImapConfigurationTests(unittest.IsolatedAsyncioTestCase):
             await self.validate(self.hass, self.config)
         self.server.logout.assert_called_once()
         self.log.assert_not_called()
+
+
+class OptionsPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reconfiguring_imap_preserves_household_address(self):
+        tree = ast.parse(_CONFIG_FLOW.read_text())
+        owner_class = next(node for node in tree.body if getattr(node, "name", "") == "OptionsFlowHandler")
+        method = next(node for node in owner_class.body if getattr(node, "name", "") == "async_step_init")
+        namespace = {"validate_imap_connection": AsyncMock()}
+        exec("from __future__ import annotations\n" + ast.unparse(method), namespace)
+        entry = SimpleNamespace(data={}, options={"address": "42 Main Street", "addon_api_token": "test-token"})
+        owner = SimpleNamespace(config_entry=entry, hass=Mock(), async_create_entry=Mock())
+        await namespace["async_step_init"](owner, {"password": "new-test-password"})
+        owner.async_create_entry.assert_called_once_with(title="", data={
+            "address": "42 Main Street", "addon_api_token": "test-token", "password": "new-test-password",
+        })
