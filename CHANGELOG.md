@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-23
+
+### Fixed
+
+- Restore verified legacy receipt visibility after customer filtering, including
+  gas PDFs. Persist customer ownership with file metadata and invalidate it when
+  a document changes. Display migrated copies once and keep empty source services
+  visible with recovery guidance.
+- Stage new downloads and preserve different receipts that share a filename,
+  including bills without a folio, instead of overwriting an existing PDF.
+- Run a background archive recovery on upgrade before routine polling and pruning.
+  Reuse saved PDFs, download only missing documents, and preserve the archive when
+  a recovery scan is incomplete.
+- Recover missing hot-water charges from explicit bill components and persist the
+  breakdown with its common-expenses source record. Restore the paired history on
+  reload and report unresolved gaps without fabricating zero amounts.
+
 ## [2.3.0] - 2026-12-21
 
 ### Added

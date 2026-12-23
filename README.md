@@ -20,7 +20,7 @@
 
 **Concierge HA Integration** is a custom integration for [Home Assistant](https://www.home-assistant.io) that allows you to manage utility bills (electricity, water, gas, etc.) received by email. The integration automatically detects services, extracts information from emails, and creates devices and sensors for each service with billing data.
 
-Version **2.3.0** adds the latest amount to each chart card, preserves full common-expenses totals including hot water, and introduces household settings with per-service rescanning. This README is entirely in English.
+Version **2.3.1** repairs legacy receipt visibility after customer filtering, automatically recovers saved service archives on upgrade, and restores hot-water history from readable common-expenses breakdowns.
 
 > **🇨🇱 Geographic scope — Chile only**
 > 
@@ -28,7 +28,7 @@ Version **2.3.0** adds the latest amount to each chart card, preserves full comm
 
 ---
 
-## Concierge Panel (v2.3.0)
+## Concierge Panel (v2.3.1)
 
 The integration adds **Concierge** to the Home Assistant sidebar without extra
 cards or YAML configuration:
@@ -89,6 +89,35 @@ preserves the separate hot-water history and does not require another email scan
 
 The panel updates entity states in real time and fetches amounts every 30 seconds.
 Hiding the panel does not stop bill processing or history collection.
+
+### v2.3.1 archive and hot-water recovery
+
+On the first startup after this update, Concierge runs a background recovery for
+each source service before regular polling can prune its archive. It checks saved
+PDFs and INBOX messages, reuses existing documents, and downloads only missing
+ones. The panel remains available during recovery. Completed service recoveries
+are remembered; incomplete recoveries remain eligible for a later retry.
+
+Legacy PDFs can keep their original filenames. Once their customer number is
+verified, ownership metadata associates them with the selected service account.
+The metadata is invalidated if a PDF is replaced. Fresh downloads are staged
+before archiving; different PDFs with the same nominal filename are preserved
+separately instead of overwriting each other. Copies created during account
+migration are displayed as one receipt. This also restores access to verified gas
+receipts that previously became hidden after enabling a customer filter. A service
+with no verified documents remains visible, with guidance to rescan it in Settings.
+
+For common expenses, a missing hot-water amount can be recovered from an explicit
+consumption subtotal, consumption multiplied by its unit price, or the complete
+printed equation: receipt total minus apartment subtotal minus fixed charge.
+A common-expenses total alone is insufficient. The recovered amount is stored with
+the source bill so its separate history can be rebuilt after a restart. The full
+common-expenses total is preserved.
+
+The hot-water card and rescan result identify remaining gaps instead of replacing
+unreadable values with zero. Recovery depends on the PDFs still being on disk or
+available through email; an expired download link cannot restore a deleted file.
+Customer filters continue excluding documents identified as another account.
 
 ## ✨ Features
 

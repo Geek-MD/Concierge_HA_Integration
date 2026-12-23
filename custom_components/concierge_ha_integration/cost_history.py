@@ -35,7 +35,7 @@ def record_bill(
         return False
     bills = history.setdefault(service_id, {})
     key = issued.isoformat()
-    value = {"month": month, "amount": amount}
+    value = {**bills.get(key, {}), "month": month, "amount": amount}
     changed = bills.get(key) != value
     bills[key] = value
     for old_key in list(bills):

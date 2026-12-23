@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import AbstractContextManager, nullcontext
 import email
 import hashlib
 import imaplib
@@ -11,7 +10,6 @@ import logging
 import math
 from pathlib import Path
 import re
-import shutil
 from tempfile import TemporaryDirectory
 from threading import RLock
 import urllib.error
@@ -102,7 +100,7 @@ from .extraction_diagnostics import (
     set_common_expenses_diagnostics,
     should_attempt_addon,
 )
-from .panel_documents import list_documents, prune_service_documents
+from .panel_documents import list_documents, prune_service_documents, remember_document_customer, preserve_document
 from .pdf_downloader import _build_filename, download_pdf_from_email
 from .service_detector import (
     SERVICE_PATTERNS,
@@ -1876,38 +1874,54 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mail: dict[str, Any] = {}
         with self._mail_scan_lock:
             documents = list_documents(Path(self._pdf_dir), {base_slug, slug})
-            for document_slug, documents_for_service in documents.items():
-                for document in documents_for_service:
-                    archived += 1
-                    path = str(Path(self._pdf_dir) / urllib.parse.unquote(document["path"].rsplit("/", 1)[-1]))
-                    try:
-                        attrs = self._extract_archived_bill(path, service_type)
-                        # Account-scoped files were verified before being archived.
-                        if document_slug == slug and expected and not attrs.get("customer_number"):
-                            attrs["customer_number"] = expected
-                        if not matches_customer_number(expected, attrs.get("customer_number")):
-                            continue
-                        issued, _ = resolve_bill_date(attrs, allow_period_end=service_type == SERVICE_TYPE_GAS)
-                        if issued is None and service_type == SERVICE_TYPE_COMMON_EXPENSES:
-                            issued = parse_bill_date(Path(path).name)
-                        if issued is None:
+            candidates = [(document_slug, document) for document_slug, group in documents.items() for document in group]
+
+            def modified_at(item: Any) -> int:
+                try:
+                    filename = urllib.parse.unquote(item[1]["path"].rsplit("/", 1)[-1])
+                    return (Path(self._pdf_dir) / filename).stat().st_mtime_ns
+                except OSError:
+                    return 0
+
+            # Corrections with the same bill date must finish with the newest PDF.
+            candidates.sort(key=modified_at)
+            for document_slug, document in candidates:
+                archived += 1
+                path = str(Path(self._pdf_dir) / urllib.parse.unquote(document["path"].rsplit("/", 1)[-1]))
+                try:
+                    attrs = self._extract_archived_bill(path, service_type)
+                    # Account-scoped files were verified before being archived.
+                    if document_slug == slug and expected and not attrs.get("customer_number"):
+                        attrs["customer_number"] = expected
+                    if not matches_customer_number(expected, attrs.get("customer_number")):
+                        if not attrs.get("customer_number"):
                             errors += 1
-                            continue
-                        if expected and document_slug != slug:
-                            suffix = f"_{document['folio']}" if document["folio"] else ""
-                            destination = Path(self._pdf_dir) / f"{slug}_{document['month']}{suffix}.pdf"
-                            if not destination.exists():
-                                shutil.copyfile(path, destination)
-                            path = str(destination)
-                        attrs["pdf_path"] = path
-                        folio = attrs.get("folio") or document["folio"]
-                        if folio:
-                            by_folio[str(folio)] = path
-                        stamp = datetime.combine(issued, datetime.min.time()).replace(hour=12, tzinfo=dt_util.DEFAULT_TIME_ZONE)
-                        bills.append({"last_updated": stamp, "attributes": attrs})
-                    except Exception as err:
+                        continue
+                    # Ownership and document visibility do not require a readable bill date.
+                    remember_document_customer(Path(self._pdf_dir), Path(path).name, attrs.get("customer_number"))
+                    folio = attrs.get("folio") or document["folio"]
+                    if folio:
+                        by_folio[str(folio)] = path
+                    issued, _ = resolve_bill_date(attrs, allow_period_end=service_type == SERVICE_TYPE_GAS)
+                    if issued is None and service_type == SERVICE_TYPE_COMMON_EXPENSES:
+                        issued = parse_bill_date(Path(path).name)
+                    if issued is None:
                         errors += 1
-                        _LOGGER.warning("Could not rebuild archived PDF %s: %s", Path(path).name, err)
+                        continue
+                    if expected and document_slug != slug:
+                        suffix = f"_{document['folio']}" if document["folio"] else ""
+                        destination = Path(self._pdf_dir) / f"{slug}_{document['month']}{suffix}.pdf"
+                        path = preserve_document(Path(path), Path(self._pdf_dir), destination.name)
+                    attrs["pdf_path"] = path
+                    remember_document_customer(Path(self._pdf_dir), Path(path).name, attrs.get("customer_number"))
+                    folio = attrs.get("folio") or document["folio"]
+                    if folio:
+                        by_folio[str(folio)] = path
+                    stamp = datetime.combine(issued, datetime.min.time()).replace(hour=12, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+                    bills.append({"last_updated": stamp, "attributes": attrs})
+                except Exception as err:
+                    errors += 1
+                    _LOGGER.warning("Could not rebuild archived PDF %s: %s", Path(path).name, err)
             imap = None
             try:
                 cfg = self._cfg
@@ -1926,13 +1940,13 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         imap.logout()
                     except Exception:
                         pass
-            # All local files have been processed before enforcing normal retention.
-            prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
-        amount_key = {SERVICE_TYPE_COMMON_EXPENSES: "gc_total", SERVICE_TYPE_HOT_WATER: "hot_water_amount"}.get(service_type, "total_amount")
-        for bill in bills:
-            amount = bill["attributes"].get(amount_key)
-            if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount):
-                errors += 1
+            amount_key = {SERVICE_TYPE_COMMON_EXPENSES: "gc_total", SERVICE_TYPE_HOT_WATER: "hot_water_amount"}.get(service_type, "total_amount")
+            for bill in bills:
+                amount = bill["attributes"].get(amount_key)
+                if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(amount):
+                    errors += 1
+            if not errors and mail.get("scan_completed") and not mail.get("scan_errors"):
+                prune_service_documents(Path(self._pdf_dir), slug, PDF_FILES_PER_SERVICE)
         latest = max(reversed(bills), key=lambda bill: bill["last_updated"], default={})
         return {
             "last_updated": latest.get("last_updated"),
@@ -2251,20 +2265,24 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         if body_customer and not matches_customer_number(expected_customer, body_customer):
                             continue
                         # Filtered candidates must never reuse or overwrite accepted PDFs.
-                        download_context: AbstractContextManager[str]
-                        if expected_customer:
-                            download_context = TemporaryDirectory()
-                        else:
-                            download_context = nullcontext(self._pdf_dir)
-                        with download_context as download_dir:
+                        with TemporaryDirectory() as download_dir:
                             # Attempt to download (or locate) the bill PDF
                             try:
-                                archived_path = (
-                                    Path(self._pdf_dir) / _build_filename(
-                                        customer_document_slug(service_id, expected_customer),
-                                        email_date, latest_attributes,
-                                    ) if full_scan else None
-                                )
+                                archived_path = None
+                                if full_scan:
+                                    lookup_attrs = dict(latest_attributes)
+                                    lookup_date, _ = resolve_bill_date(
+                                        latest_attributes, allow_period_end=service_type == SERVICE_TYPE_GAS,
+                                    )
+                                    if lookup_date is not None:
+                                        lookup_attrs["billing_period_start"] = lookup_date.isoformat()
+                                    archived_path = Path(self._pdf_dir) / _build_filename(
+                                        customer_document_slug(service_id, expected_customer), email_date, lookup_attrs,
+                                    )
+                                    if not archived_path.exists():
+                                        archived_path = Path(self._pdf_dir) / _build_filename(
+                                            customer_document_slug(service_id, expected_customer), email_date, latest_attributes,
+                                        )
                                 known_folio = (archived_by_folio or {}).get(str(latest_attributes.get("folio", "")))
                                 if full_scan and known_folio:
                                     archived_path = Path(known_folio)
@@ -2494,13 +2512,16 @@ class ConciergeServicesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             if not matches_customer_number(expected_customer, latest_attributes.get("customer_number")):
                                 _LOGGER.debug("Concierge Services [%s]: ignoring bill with a different or missing customer number", service_name)
                                 continue
-                            if expected_customer and pdf_path:
-                                destination = Path(self._pdf_dir) / Path(pdf_path).name
-                                destination.parent.mkdir(parents=True, exist_ok=True)
-                                if Path(pdf_path) != destination:
-                                    shutil.copyfile(pdf_path, destination)
-                                pdf_path = str(destination)
+                            if pdf_path and Path(pdf_path).parent != Path(self._pdf_dir):
+                                pdf_path = preserve_document(
+                                    Path(pdf_path), Path(self._pdf_dir), Path(pdf_path).name,
+                                )
                                 latest_attributes["pdf_path"] = pdf_path
+                        if pdf_path:
+                            remember_document_customer(
+                                Path(self._pdf_dir), Path(pdf_path).name,
+                                latest_attributes.get("customer_number") or expected_customer,
+                            )
                         matched_email = True
                         accepted_fingerprint = fingerprint
                         emission_str = latest_attributes.get("emission_date")

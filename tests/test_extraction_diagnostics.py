@@ -25,6 +25,7 @@ from extraction_diagnostics import (  # noqa: E402
     merge_missing_extracted_attributes,
     missing_required_ocr_fields,
     reconcile_common_expenses_amounts,
+    recover_hot_water_amount,
     set_common_expenses_diagnostics,
     should_attempt_addon,
 )
@@ -190,3 +191,26 @@ class ExtractionDiagnosticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HotWaterRecoveryTests(unittest.TestCase):
+    def test_amount_can_be_recovered_from_three_independent_bill_representations(self):
+        for attrs in (
+            {"subtotal_consumo": 30},
+            {"hot_water_consumption": 3, "hot_water_cost_per_m3": 10},
+            {"total_amount": 150, "subtotal_departamento": 100, "cargo_fijo": 20},
+        ):
+            with self.subTest(attrs=attrs):
+                self.assertEqual(recover_hot_water_amount(attrs), 30)
+                reconcile_common_expenses_amounts(attrs)
+                self.assertEqual(attrs["hot_water_amount"], 30)
+
+    def test_main_total_alone_or_missing_fixed_charge_cannot_fabricate_a_charge(self):
+        self.assertIsNone(recover_hot_water_amount({"gc_total": 150}))
+        self.assertIsNone(recover_hot_water_amount({"total_amount": 150, "subtotal": 100}))
+        self.assertIsNone(recover_hot_water_amount({"total_amount": 120, "subtotal": 100, "fixed_charge": 20}))
+        self.assertIsNone(recover_hot_water_amount({"total_amount": 100, "subtotal": 100, "fixed_charge": 20}))
+
+    def test_explicit_zero_and_credit_override_an_estimated_charge(self):
+        self.assertEqual(recover_hot_water_amount({"hot_water_amount": 0, "subtotal_consumo": 30}), 0)
+        self.assertEqual(recover_hot_water_amount({"hot_water_amount": -10}), -10)

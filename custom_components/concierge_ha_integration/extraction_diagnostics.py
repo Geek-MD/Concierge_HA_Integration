@@ -63,6 +63,35 @@ def _number(attrs: dict[str, Any], key: str) -> float | int | None:
     return value
 
 
+
+def recover_hot_water_amount(attrs: dict[str, Any]) -> float | int | None:
+    """Recover the charge only from explicit values or a complete bill equation."""
+    direct = _number(attrs, "hot_water_amount")
+    if direct is not None:
+        return direct
+    consumption_total = _number(attrs, "subtotal_consumo")
+    if consumption_total is not None and consumption_total >= 0:
+        return consumption_total
+    consumption = _number(attrs, "hot_water_consumption")
+    price = _number(attrs, "hot_water_cost_per_m3")
+    if consumption is not None and price is not None and consumption >= 0 and price >= 0:
+        product = consumption * price
+        if product == product and product != float("inf"):
+            return round(product)
+    total = _number(attrs, "total_amount")
+    subtotal = _number(attrs, "subtotal_departamento")
+    if subtotal is None:
+        subtotal = _number(attrs, "subtotal")
+    fixed = _number(attrs, "fixed_charge")
+    if fixed is None:
+        fixed = _number(attrs, "cargo_fijo")
+    if total is not None and subtotal is not None and fixed is not None:
+        remainder = total - subtotal - fixed
+        has_water_fields = any(_number(attrs, key) is not None for key in COMMON_EXPENSES_HOT_WATER_FIELDS)
+        if remainder > 0 or (remainder == 0 and has_water_fields):
+            return remainder
+    return None
+
 def reconcile_common_expenses_amounts(
     attrs: dict[str, Any],
     *,
@@ -133,9 +162,9 @@ def reconcile_common_expenses_amounts(
     total_amount = _number(attrs, "total_amount")
     subtotal = _number(attrs, "subtotal")
     charge = fixed_charge if fixed_charge is not None else cargo_fijo
-    hot_water = _number(attrs, "hot_water_amount")
-    if hot_water is None:
-        hot_water = _number(attrs, "subtotal_consumo")
+    hot_water = recover_hot_water_amount(attrs)
+    if hot_water is not None and _number(attrs, "hot_water_amount") is None:
+        set_derived("hot_water_amount", hot_water)
     if total_amount is not None:
         set_derived("gc_total", total_amount)
     elif subtotal is not None:

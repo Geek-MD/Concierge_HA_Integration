@@ -82,3 +82,20 @@ class PanelSettingsTests(unittest.IsolatedAsyncioTestCase):
         for name in ("websocket_panel_settings", "websocket_panel_save_settings", "websocket_panel_rescan"):
             node = next(item for item in module.body if getattr(item, "name", "") == name)
             self.assertIn("websocket_api.require_admin", [ast.unparse(decorator) for decorator in node.decorator_list])
+
+    async def test_upgrade_recovery_runs_once_and_is_persisted(self):
+        self.coordinator.async_rebuild_service = AsyncMock(return_value={
+            "bills_found": 2, "archive_pdfs": 2, "email_scan_complete": True, "scan_errors": 0,
+        })
+        await self.panel.async_recover_archives()
+        await self.panel.async_recover_archives()
+        self.coordinator.async_rebuild_service.assert_awaited_once_with("gas")
+        self.assertEqual(self.panel._stored_history()["archive_recovered"], ["gas"])
+
+    async def test_incomplete_upgrade_recovery_remains_eligible_for_retry(self):
+        self.coordinator.async_rebuild_service = AsyncMock(return_value={
+            "bills_found": 0, "archive_pdfs": 2, "email_scan_complete": False, "scan_errors": 1,
+        })
+        await self.panel.async_recover_archives()
+        self.assertEqual(self.panel.archive_recovered, set())
+        self.assertEqual(self.panel.rescans["gas"]["state"], "partial")

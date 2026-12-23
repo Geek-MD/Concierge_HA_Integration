@@ -32,6 +32,9 @@ const UI = {
     details: "View monthly amounts", month: "Month", entities: "Entities by service",
     disabled: n => `Disabled entities (${n})`, unavailable: "Unavailable",
     tabs: "Concierge views", charts: "Charts", documents: "Bills/Invoices/Receipts",
+    noServiceDocuments: "No verified PDFs are available for this service. Rescan it in Settings to recover saved receipts.",
+    hotWaterMissing: n => `${n} source months still need a readable hot-water charge. Rescan Common Expenses to recover the breakdown.`,
+    missingWaterBills: n => `${n} receipts still need a readable hot-water charge.`,
     noDocuments: "No saved PDFs are available.", openPdf: "Open PDF in a new tab",
     folio: "Document no.", pdfError: "Could not open the PDF. Try again or check that it is still available.",
   },
@@ -57,6 +60,9 @@ const UI = {
     details: "Ver montos mensuales", month: "Mes", entities: "Entidades por servicio",
     disabled: n => `Entidades deshabilitadas (${n})`, unavailable: "No disponible",
     tabs: "Vistas de Concierge", charts: "Gráficos", documents: "Boletas/Facturas/Comprobantes",
+    noServiceDocuments: "No hay PDF verificados disponibles para este servicio. Reescanéalo en Configuración para recuperar los comprobantes guardados.",
+    hotWaterMissing: n => `Falta recuperar el importe de agua caliente de ${n} meses con gastos comunes. Reescanea Gastos comunes para recuperar el desglose.`,
+    missingWaterBills: n => `Falta recuperar el importe de agua caliente de ${n} comprobantes.`,
     noDocuments: "No hay PDFs guardados disponibles.", openPdf: "Abrir PDF en una pestaña nueva",
     folio: "Folio", pdfError: "No se pudo abrir el PDF. Intenta de nuevo o comprueba que siga disponible.",
   },
@@ -383,6 +389,7 @@ class ConciergePanel extends HTMLElement {
       if (job && Number.isFinite(job.bills_found)) {
         elements.status.textContent += ` ${this._strings.rescanSummary(job.bills_found, job.archive_pdfs)}`;
       }
+      if (job?.missing_hot_water) elements.status.textContent += ` ${this._strings.missingWaterBills(job.missing_hot_water)}`;
     }
   }
 
@@ -391,7 +398,7 @@ class ConciergePanel extends HTMLElement {
     const status = this._text(content, "p", this._documentError ? ui.pdfError : "");
     status.setAttribute("role", "status");
     this._pdfStatus = status;
-    const services = this._data.services.filter(service => service.documents?.length);
+    const services = this._data.services.filter(service => !service.parent_id);
     if (!services.length) {
       this._text(content, "p", ui.noDocuments);
       return;
@@ -408,7 +415,8 @@ class ConciergePanel extends HTMLElement {
       list.className = "documents";
       card.append(list);
       grid.append(card);
-      for (const doc of service.documents) {
+      if (!service.documents?.length) this._text(card, "p", ui.noServiceDocuments);
+      for (const doc of service.documents || []) {
         const row = document.createElement("li");
         row.className = "document";
         const label = date.format(new Date(`${doc.month}-01T00:00:00Z`));
@@ -487,6 +495,12 @@ class ConciergePanel extends HTMLElement {
       this._text(card, "h3", name);
       if (service.includes_hot_water) this._text(card, "small", ui.includesHotWater);
       const months = service.months.slice(-this._period);
+      if (service.service_type === "hot_water" && service.parent_id) {
+        const source = this._data.services.find(item => item.id === service.parent_id);
+        const sourceAmounts = new Map((source?.months || []).map(month => [month.month, month.amount]));
+        const missing = months.filter(month => !Number.isFinite(month.amount) && Number.isFinite(sourceAmounts.get(month.month))).length;
+        if (missing) this._text(card, "p", ui.hotWaterMissing(missing));
+      }
       const known = months.filter(month => Number.isFinite(month.amount));
       const total = known.reduce((sum, month) => sum + month.amount, 0);
       const metrics = document.createElement("div");

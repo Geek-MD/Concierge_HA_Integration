@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, Mock
 
 from test_billing import _MODULE as billing
 from test_pdf_downloader import _MODULE as downloader
+from test_panel_documents import documents
 from test_cost_history import _MODULE as history
 from test_panel import panel_namespace
 
@@ -41,6 +42,8 @@ class CustomerFilterTests(unittest.TestCase):
         method = next(node for node in owner_class.body if getattr(node, "name", "") == "_find_latest_email_for_service")
         source = ast.unparse(method).replace("from .cost_history import months_ending", "pass")
         namespace = {
+            "remember_document_customer": documents.remember_document_customer,
+            "preserve_document": documents.preserve_document,
             "_build_filename": downloader._build_filename,
             "email": email, "imaplib": imaplib, "datetime": datetime,
             "parsedate_to_datetime": parsedate_to_datetime, "_LOGGER": Mock(),
@@ -94,7 +97,7 @@ class CustomerFilterTests(unittest.TestCase):
                 owner, imap, {"service_type": "gas", "service_id": "gas", "customer_number": "00123"},
                 "gas", collect_history=collect_history, full_scan=full_scan,
             )
-            files = {file.name: file.read_bytes() for file in Path(archive).iterdir()}
+            files = {file.name: file.read_bytes() for file in Path(archive).glob("*.pdf")}
         return result, download, files
 
     def test_newer_foreign_and_missing_accounts_do_not_hide_valid_bill(self):
@@ -131,6 +134,15 @@ class CustomerFilterTests(unittest.TestCase):
         self.assertEqual(result["attributes"]["total_amount"], 100)
         self.assertEqual(list(files.values()), [b"%PDF-0"])
         self.assertEqual(Path(result["attributes"]["pdf_path"]).name, next(iter(files)))
+
+    def test_receipts_without_folios_do_not_overwrite_each_other(self):
+        result, _, files = self._scan([
+            {"customer_number": "00123", "emission_date": "2026-10-01", "total_amount": 100},
+            {"customer_number": "00123", "emission_date": "2026-10-02", "total_amount": 200},
+        ], collect_history=True, pdf_customers=["00123", "00123"])
+        self.assertEqual(len(files), 2)
+        self.assertEqual(set(files.values()), {b"%PDF-0", b"%PDF-1"})
+        self.assertEqual(len(result["historical_bills"]), 2)
 
     def test_full_rescan_reuses_saved_pdf_without_downloading(self):
         result, download, files = self._scan([
