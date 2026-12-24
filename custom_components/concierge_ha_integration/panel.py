@@ -250,7 +250,8 @@ class ConciergePanel:
     async def async_visibility(self) -> None:
         """Register or remove the panel according to the helper state."""
         async with self.lock:
-            registered = frontend.async_panel_exists(self.hass, PANEL_PATH)
+            # DATA_PANELS also exists in HA 2025.1, which CI still uses.
+            registered = PANEL_PATH in self.hass.data.get(frontend.DATA_PANELS, {})
             visible = self.active and self.hass.states.is_state(VISIBILITY_ENTITY, "on")
             if not visible:
                 if registered:

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Check whether the sidebar panel exists before removing it, and avoid
   re-registering an already visible panel during repeated visibility updates.
+  Use the panel registry available in Home Assistant 2025.1.4, rather than the
+  newer `async_panel_exists` helper, to retain CI compatibility.
 - Report service matches, other-customer rejections, unreadable customer numbers
   and processing errors separately when no bill is accepted from INBOX.
 - Keep the last verified bill when a routine scan finds no dated replacement,

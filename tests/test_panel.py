@@ -22,10 +22,8 @@ def panel_namespace():
     """Load actual panel classes without requiring a running HA installation."""
     tree = ast.parse((_ROOT / "panel.py").read_text())
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
-    registered_panels = set()
-
     async def register_panel(hass, **kwargs):
-        registered_panels.add(kwargs["frontend_url_path"])
+        hass.data.setdefault("frontend_panels", {})[kwargs["frontend_url_path"]] = True
 
     namespace = {
         "recover_hot_water_amount": diagnostics.recover_hot_water_amount,
@@ -55,8 +53,8 @@ def panel_namespace():
         "parse_bill_date": lambda value: date.fromisoformat(value) if value else None,
         "record_bill": history_module.record_bill,
         "frontend": SimpleNamespace(
-            async_panel_exists=Mock(side_effect=lambda hass, path: path in registered_panels),
-            async_remove_panel=Mock(side_effect=lambda hass, path: registered_panels.discard(path)),
+            DATA_PANELS="frontend_panels",
+            async_remove_panel=Mock(side_effect=lambda hass, path: hass.data.get("frontend_panels", {}).pop(path, None)),
         ),
         "panel_custom": SimpleNamespace(async_register_panel=AsyncMock(side_effect=register_panel)),
     }
@@ -70,6 +68,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ns = panel_namespace()
         self.hass = Mock()
+        self.hass.data = {}
         self.hass.config.path.return_value = "/config/concierge_ha_integration/pdfs"
         self.hass.states.is_state.return_value = True
         self.entry = SimpleNamespace(entry_id="entry", subentries={})
@@ -85,6 +84,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ns["frontend"].async_remove_panel.call_count, 1)
 
     async def test_repeated_visibility_updates_do_not_remove_or_reregister_a_visible_panel(self):
+        self.assertFalse(hasattr(self.ns["frontend"], "async_panel_exists"))
         await self.panel.async_visibility()
         await self.panel.async_visibility()
         self.ns["panel_custom"].async_register_panel.assert_awaited_once()
