@@ -488,6 +488,23 @@ For the best Common Expenses / Hot Water OCR accuracy, also install the
 (see [Prerequisites](#-prerequisites) above). It is optional — the integration
 works without it using the built-in pdfminer extractor.
 
+### Supported versions and CI
+
+The minimum supported Home Assistant version is **2025.4.0**, which provides the
+configuration-subentry API used by service devices. HACS declares the same minimum.
+CI runs the Python tests, panel tests and Mypy against both:
+
+| Home Assistant | Python | Purpose |
+|---|---|---|
+| 2025.4.0 | 3.13 | Minimum supported version |
+| 2026.12.3 | 3.14 | Recent stable release |
+
+Ruff and Hassfest run once per workflow. Version pins keep validation reproducible;
+the recent-release pin should be advanced when supporting a newer release. For local
+validation on the minimum version, install `requirements.txt` with Python 3.13.
+`requirements-dev.txt` contains the shared tooling; CI installs its selected Home
+Assistant version separately so both environments use the intended dependency set.
+
 ### Option 1: Marketplace (Home Assistant 2026.11 or newer)
 
 1. Install and configure the required Concierge OCR API add-on first.
@@ -495,7 +512,7 @@ works without it using the built-in pdfminer extractor.
 3. Search for **Concierge HA Integration**, select **Install**, and confirm the version.
 4. Complete setup when Home Assistant opens the integration page.
 
-### Option 2: HACS (Home Assistant 2026.10 or older)
+### Option 2: HACS (Home Assistant 2025.4–2026.10)
 
 1. Open HACS in Home Assistant
 2. Go to **Integrations → Custom Repositories**

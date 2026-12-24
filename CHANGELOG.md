@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apartment subtotal and hot-water amounts. Reject circular zero derivations and
   reconcile combined email/PDF fields before reporting missing OCR values.
 
+### Changed
+
+- Validate Home Assistant 2025.4.0/Python 3.13 and 2026.12.3/Python 3.14 in CI,
+  including the full Python and panel test suites and Mypy. Run Ruff and Hassfest
+  once per workflow and separate shared tooling from the selected HA dependency.
+- Align the HACS minimum version and documentation with the configuration-subentry
+  API requirement: Home Assistant 2025.4.0.
+
 ## [2.3.1] - 2026-12-23
 
 ### Fixed
