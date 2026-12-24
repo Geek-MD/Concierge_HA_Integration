@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once per workflow and separate shared tooling from the selected HA dependency.
 - Align the HACS minimum version and documentation with the configuration-subentry
   API requirement: Home Assistant 2025.4.0.
+- Select HA's native schema engine (Voluptuous or Probatio) for configuration
+  flows, service schemas and WebSocket commands. Accept read-only subentry
+  mappings and narrow optional IDs before registry lookups.
 
 ## [2.3.1] - 2026-12-23
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -145,7 +146,7 @@ class ConciergeServiceStatusBinarySensor(
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the status binary sensor."""
         super().__init__(coordinator)

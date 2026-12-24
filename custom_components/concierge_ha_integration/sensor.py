@@ -2833,7 +2833,7 @@ class _ConciergeServiceBaseSensor(CoordinatorEntity[ConciergeServicesCoordinator
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the base sensor."""
         super().__init__(coordinator)
@@ -2896,7 +2896,7 @@ class ConciergeServiceLastUpdateSensor(_ConciergeServiceBaseSensor):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the last-update sensor."""
         super().__init__(coordinator, config_entry, subentry_id, subentry_data)
@@ -2925,7 +2925,7 @@ class ConciergeServiceConsumptionSensor(_ConciergeServiceBaseSensor):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the consumption sensor."""
         super().__init__(coordinator, config_entry, subentry_id, subentry_data)
@@ -2965,7 +2965,7 @@ class ConciergeServiceCostPerUnitSensor(_ConciergeServiceBaseSensor):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the cost-per-unit sensor."""
         super().__init__(coordinator, config_entry, subentry_id, subentry_data)
@@ -3004,7 +3004,7 @@ class ConciergeServiceTotalAmountSensor(_ConciergeServiceBaseSensor):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the total-amount sensor."""
         super().__init__(coordinator, config_entry, subentry_id, subentry_data)
@@ -3046,7 +3046,7 @@ class ConciergeServiceBillingBreakdownSensor(_ConciergeServiceBaseSensor):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
         *,
         attr_key: str,
         name_suffix: str,

@@ -1,6 +1,7 @@
 """Button platform for Concierge Services — per-device force-refresh and recalculate."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
@@ -80,7 +81,7 @@ class ConciergeServiceForceRefreshButton(ButtonEntity):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the force-refresh button."""
         self._coordinator = coordinator
@@ -137,7 +138,7 @@ class ConciergeServiceRecalculateButton(ButtonEntity):
         coordinator: ConciergeServicesCoordinator,
         config_entry: ConfigEntry,
         subentry_id: str,
-        subentry_data: dict[str, Any],
+        subentry_data: Mapping[str, Any],
     ) -> None:
         """Initialize the recalculate button."""
         self._coordinator = coordinator

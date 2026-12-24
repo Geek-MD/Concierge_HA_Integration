@@ -504,6 +504,9 @@ the recent-release pin should be advanced when supporting a newer release. For l
 validation on the minimum version, install `requirements.txt` with Python 3.13.
 `requirements-dev.txt` contains the shared tooling; CI installs its selected Home
 Assistant version separately so both environments use the intended dependency set.
+The integration selects the schema engine native to the running HA release,
+including Probatio on recent versions, and accepts immutable subentry mappings.
+CI checks the native schema behavior in both environments as well as type compatibility.
 
 ### Option 1: Marketplace (Home Assistant 2026.11 or newer)
 

@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import voluptuous as vol
 from aiohttp import web
 
 from homeassistant.components import frontend, panel_custom, websocket_api
@@ -22,6 +21,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .schema import vol
 from .billing import (
     customer_document_slug, matches_customer_number, normalize_customer_number, parse_bill_date,
 )
@@ -206,11 +206,10 @@ class ConciergePanel:
             return
         changed = False
         services = (self.coordinator.data or {}).get("services", {})
-        # CI pins HA 2025.1; subentry types were introduced in later HA releases.
         for sub_id, sub in self.entry.subentries.items():  # type: ignore[attr-defined]
             data = services.get(sub_id, {})
             key = {"common_expenses": "gc_total", "hot_water": "hot_water_amount"}.get(
-                sub.data.get(CONF_SERVICE_TYPE), "total_amount"
+                str(sub.data.get(CONF_SERVICE_TYPE) or ""), "total_amount"
             )
             historical_bills = data.pop("historical_bills", None)
             if historical_bills is not None and sub_id not in self.backfilled:
@@ -381,6 +380,8 @@ class ConciergePanel:
             )
             return
         sub_id = changes.get("subentry_id")
+        if not isinstance(sub_id, str):
+            raise ValueError("Unknown service or missing customer number")
         sub = self.entry.subentries.get(sub_id)  # type: ignore[attr-defined]
         if sub is None or "customer_number" not in changes:
             raise ValueError("Unknown service or missing customer number")
