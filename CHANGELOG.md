@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.2] - 2026-12-23
+
+### Fixed
+
+- Check whether the sidebar panel exists before removing it, and avoid
+  re-registering an already visible panel during repeated visibility updates.
+  Use the panel registry available in Home Assistant 2025.1.4, rather than the
+  newer `async_panel_exists` helper, to retain CI compatibility.
+- Report service matches, other-customer rejections, unreadable customer numbers
+  and processing errors separately when no bill is accepted from INBOX.
+- Keep the last verified bill when a routine scan finds no dated replacement,
+  preserving its original timestamp and enforcing the current customer filter.
+- Read fixed charges from human-labelled structured table rows. Recover a missing
+  charge only from explicit surcharges or independently extracted receipt totals,
+  apartment subtotal and hot-water amounts. Reject circular zero derivations and
+  reconcile combined email/PDF fields before reporting missing OCR values.
+
+### Changed
+
+- Validate Home Assistant 2025.4.0/Python 3.13 and 2026.12.3/Python 3.14 in CI,
+  including the full Python and panel test suites and Mypy. Run Ruff and Hassfest
+  once per workflow and separate shared tooling from the selected HA dependency.
+- Align the HACS minimum version and documentation with the configuration-subentry
+  API requirement: Home Assistant 2025.4.0.
+- Select HA's native schema engine (Voluptuous or Probatio) for configuration
+  flows, service schemas and WebSocket commands. Accept read-only subentry
+  mappings and narrow optional IDs before registry lookups.
+
 ## [2.3.1] - 2026-12-23
 
 ### Fixed

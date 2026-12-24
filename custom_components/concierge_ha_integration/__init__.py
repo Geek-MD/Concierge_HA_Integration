@@ -6,7 +6,6 @@ from dataclasses import asdict
 from datetime import timedelta
 from typing import Any
 
-import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -16,6 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
+from .schema import vol
 from .const import (
     CONF_EMAIL,
     CONF_IMAP_PORT,
@@ -153,16 +153,16 @@ def _migrate_1_1_to_1_2(hass: HomeAssistant, entry: ConfigEntry) -> None:
     for entity_entry in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
         if entity_entry.config_subentry_id is not None:  # type: ignore[attr-defined]
             continue  # Already migrated
-        sub_id = subentry_id_map.get(entity_entry.unique_id)
-        if sub_id:
+        matched_sub_id = subentry_id_map.get(entity_entry.unique_id)
+        if matched_sub_id:
             ent_reg.async_update_entity(  # type: ignore[call-arg]
                 entity_entry.entity_id,
-                config_subentry_id=sub_id,
+                config_subentry_id=matched_sub_id,
             )
             _LOGGER.debug(
                 "Migrated entity %s → subentry %s",
                 entity_entry.entity_id,
-                sub_id,
+                matched_sub_id,
             )
 
     # 2. Remove legacy hub device (identifiers tied to main config entry)

@@ -196,3 +196,23 @@ class RebuildPublicationTests(unittest.IsolatedAsyncioTestCase):
         attrs = owner.async_set_updated_data.call_args.args[0]["services"]["gas"]["attributes"]
         self.assertEqual(attrs["total_amount"], 120)
         self.assertEqual(attrs["consumption"], 3)
+
+
+class RoutineScanPreservationTests(unittest.TestCase):
+    def test_no_accepted_email_preserves_the_last_verified_bill_without_refreshing_its_date(self):
+        ns = method_namespace("_scan_service_bills")
+        stamp = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        previous = {"last_updated": stamp, "attributes": {"customer_number": "00123", "total_amount": 100}}
+        owner = SimpleNamespace(_mail_scan_lock=RLock(), _pdf_dir="/tmp", _find_latest_email_for_service=Mock(return_value={"last_updated": None, "attributes": {}}))
+        result = ns["_scan_service_bills"](owner, Mock(), {"service_id": "gas", "customer_number": "00123"}, "gas", previous=previous)
+        self.assertEqual(result, previous)
+        self.assertIsNot(result, previous)
+        self.assertEqual(result["last_updated"], stamp)
+
+    def test_no_accepted_email_never_restores_a_different_household_account(self):
+        ns = method_namespace("_scan_service_bills")
+        previous = {"last_updated": datetime(2026, 10, 1, tzinfo=timezone.utc), "attributes": {"customer_number": "999", "total_amount": 100}}
+        empty = {"last_updated": None, "attributes": {}}
+        owner = SimpleNamespace(_mail_scan_lock=RLock(), _pdf_dir="/tmp", _find_latest_email_for_service=Mock(return_value=empty))
+        result = ns["_scan_service_bills"](owner, Mock(), {"service_id": "gas", "customer_number": "00123"}, "gas", previous=previous)
+        self.assertEqual(result, empty)
